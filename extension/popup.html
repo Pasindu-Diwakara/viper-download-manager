@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VDM Connector</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="popup-root">
+    <header class="popup-header">
+      <div class="brand">
+        <img src="icons/icon48.png" alt="VDM" class="brand-icon" />
+        <div>
+          <h1>VDM</h1>
+          <span id="conn-badge" class="badge badge-offline">Checking...</span>
+        </div>
+      </div>
+      <button id="open-pair-btn" class="icon-btn" title="Pairing & Settings">⚙</button>
+    </header>
+
+    <!-- Pairing View -->
+    <section id="pairing-view" class="panel hidden">
+      <h2>Pair with VDM</h2>
+      <p class="hint">
+        Open VDM desktop → <strong>Settings → Browser Extension Pairing</strong>
+        and paste the Pairing Code below.
+      </p>
+      <label class="field-label" for="pairing-code-input">Pairing Code (<code>port:token</code>)</label>
+      <input id="pairing-code-input" type="text" placeholder="e.g. 54120:aBcDeFg..." />
+      <div class="row-actions">
+        <button id="pair-submit-btn" class="btn-primary">Pair &amp; Connect</button>
+      </div>
+      <p id="pair-error" class="error-text"></p>
+    </section>
+
+    <!-- Main Dashboard View -->
+    <section id="main-view" class="panel hidden">
+      <div class="toggle-card">
+        <div>
+          <div class="toggle-title">Intercept Downloads</div>
+          <div class="toggle-sub">Automatically route browser downloads to VDM</div>
+        </div>
+        <label class="switch">
+          <input id="intercept-toggle" type="checkbox" checked />
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <div class="tabs">
+        <button id="tab-media-btn" class="tab-btn active">Detected Media (<span id="media-count">0</span>)</button>
+        <button id="tab-settings-btn" class="tab-btn">Filters &amp; Settings</button>
+      </div>
+
+      <!-- Detected Media Tab -->
+      <div id="media-tab" class="tab-panel">
+        <div id="media-list" class="media-list">
+          <p class="empty-msg">No video or audio streams detected on this tab yet.</p>
+        </div>
+      </div>
+
+      <!-- Settings Tab -->
+      <div id="settings-tab" class="tab-panel hidden">
+        <label class="field-label" for="min-size-input">Minimum File Size (KB)</label>
+        <input id="min-size-input" type="number" min="0" step="50" />
+
+        <label class="checkbox-row">
+          <input id="unknown-size-check" type="checkbox" />
+          <span>Intercept downloads with unknown size</span>
+        </label>
+
+        <label class="field-label" for="filetypes-input">File Extensions (comma-separated, empty = all)</label>
+        <textarea id="filetypes-input" rows="3"></textarea>
+
+        <label class="field-label" for="excluded-input">Excluded Domains (one per line)</label>
+        <textarea id="excluded-input" rows="3"></textarea>
+
+        <div class="row-actions space-between">
+          <button id="repair-btn" class="btn-secondary">Re-pair</button>
+          <button id="save-settings-btn" class="btn-primary">Save Settings</button>
+        </div>
+        <p id="settings-msg" class="ok-text"></p>
+      </div>
+    </section>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

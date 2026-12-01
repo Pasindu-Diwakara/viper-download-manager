@@ -1,0 +1,12 @@
+# Core async HTTP engine & local extension bridge server
+aiohttp>=3.9,<4.0
+aiohttp-socks>=0.9.0
+
+# Desktop GUI (Qt for Python - LGPLv3; Essentials covers QtCore/Gui/Widgets/Svg)
+PySide6-Essentials>=6.7,<7.0
+
+# Secure OS credential storage
+keyring>=25.0.0
+
+# Optional media extraction (gracefully degraded if absent)
+yt-dlp>=2024.10.0
