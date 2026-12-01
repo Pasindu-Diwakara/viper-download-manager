@@ -1,0 +1,25 @@
+{
+  "id": "viper_green",
+  "name": "Viper Green",
+  "species_note": "Inspired by the emerald tree viper — deep obsidian shadows with vivid lime scales.",
+  "mode": "dark",
+  "rarity": "free",
+  "locked": false,
+  "unlock": null,
+  "colors": {
+    "bg": "#0D1117",
+    "surface": "#161B22",
+    "surface_alt": "#1D2430",
+    "border": "#2B3442",
+    "text": "#E6EDF3",
+    "text_muted": "#8B949E",
+    "accent": "#39D353",
+    "accent_hover": "#52E66B",
+    "success": "#2EA043",
+    "warning": "#D29922",
+    "error": "#F85149",
+    "progress_track": "#222A36",
+    "progress_fill": "#39D353",
+    "selection": "#163622"
+  }
+}

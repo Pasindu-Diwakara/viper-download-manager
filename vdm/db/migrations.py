@@ -71,6 +71,42 @@ MIGRATIONS: list[tuple[int, str]] = [
         CREATE INDEX IF NOT EXISTS idx_downloads_source_site ON downloads(source_site);
         """,
     ),
+    (
+        3,
+        """
+        CREATE TABLE IF NOT EXISTS download_stats (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            total_bytes INTEGER NOT NULL DEFAULT 0,
+            completed_count INTEGER NOT NULL DEFAULT 0,
+            video_count INTEGER NOT NULL DEFAULT 0,
+            media_completed_count INTEGER NOT NULL DEFAULT 0,
+            resume_count INTEGER NOT NULL DEFAULT 0,
+            active_days_json TEXT NOT NULL DEFAULT '[]',
+            updated_at REAL NOT NULL DEFAULT 0
+        );
+        INSERT OR IGNORE INTO download_stats (id, updated_at) VALUES (1, 0);
+
+        CREATE TABLE IF NOT EXISTS counted_download_events (
+            download_id TEXT NOT NULL,
+            event_kind TEXT NOT NULL,
+            counted_at REAL NOT NULL,
+            PRIMARY KEY (download_id, event_kind)
+        );
+
+        CREATE TABLE IF NOT EXISTS unlocked_themes (
+            theme_id TEXT PRIMARY KEY,
+            unlocked_at REAL NOT NULL,
+            notified INTEGER NOT NULL DEFAULT 0
+        );
+        """,
+    ),
+    (
+        4,
+        """
+        ALTER TABLE downloads ADD COLUMN media_quality TEXT NOT NULL DEFAULT '';
+        ALTER TABLE downloads ADD COLUMN thumbnail_path TEXT NOT NULL DEFAULT '';
+        """,
+    ),
 ]
 
 

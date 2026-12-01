@@ -19,7 +19,8 @@ class AppSettings:
     default_segments: int = 8
     global_speed_limit_kbps: int = 0
     proxy_url: str = ""
-    theme: str = "dark"
+    theme: str = "viper_green"
+    follow_windows_theme: bool = False
     start_with_windows: bool = False
     clipboard_monitor: bool = False
     notifications_enabled: bool = True
@@ -40,7 +41,13 @@ class AppSettings:
     def normalized(self) -> AppSettings:
         """Return a copy with bounded numeric values and resolved default paths."""
         dest = self.default_download_dir.strip() or str(get_default_downloads_dir())
-        theme = "light" if self.theme.lower() == "light" else "dark"
+        raw_theme = self.theme.strip().lower()
+        if raw_theme in ("", "dark"):
+            theme = "viper_green"
+        elif raw_theme == "light":
+            theme = "sahara_horned_viper"
+        else:
+            theme = self.theme.strip()
         raw_repo = self.github_repo.strip()
         repo = "vdm/vdm" if raw_repo in ("", "viperdl/viperdl") else raw_repo
         return AppSettings(
@@ -50,6 +57,7 @@ class AppSettings:
             global_speed_limit_kbps=max(0, int(self.global_speed_limit_kbps)),
             proxy_url=self.proxy_url.strip(),
             theme=theme,
+            follow_windows_theme=bool(self.follow_windows_theme),
             start_with_windows=bool(self.start_with_windows),
             clipboard_monitor=bool(self.clipboard_monitor),
             notifications_enabled=bool(self.notifications_enabled),

@@ -1,5 +1,50 @@
-"""Dark and light themes for the VDM GUI."""
+"""JSON theme engine, unlock rules, stylesheet generator, and dynamic theme helpers for VDM."""
 
-from vdm.gui.themes.styles import DARK_QSS, LIGHT_QSS, get_stylesheet
+from vdm.gui.themes.manager import (
+    BUILTIN_DEFAULT_THEME,
+    DEFAULT_LIGHT_THEME_ID,
+    DEFAULT_THEME_ID,
+    REQUIRED_COLOR_KEYS,
+    SUPPORTED_RARITIES,
+    SUPPORTED_UNLOCK_RULE_TYPES,
+    Theme,
+    ThemeColors,
+    ThemeManager,
+    UnlockProgress,
+    UnlockRule,
+    blend_hex,
+    contrast_text_for,
+    detect_windows_theme_mode,
+    evaluate_rule_progress,
+    format_unlock_requirement,
+    get_default_custom_themes_dir,
+    get_default_themes_dir,
+    set_widget_tone,
+    validate_theme_payload,
+)
+from vdm.gui.themes.styles import generate_stylesheet, get_stylesheet
 
-__all__ = ["DARK_QSS", "LIGHT_QSS", "get_stylesheet"]
+__all__ = [
+    "BUILTIN_DEFAULT_THEME",
+    "DEFAULT_LIGHT_THEME_ID",
+    "DEFAULT_THEME_ID",
+    "REQUIRED_COLOR_KEYS",
+    "SUPPORTED_RARITIES",
+    "SUPPORTED_UNLOCK_RULE_TYPES",
+    "Theme",
+    "ThemeColors",
+    "ThemeManager",
+    "UnlockProgress",
+    "UnlockRule",
+    "blend_hex",
+    "contrast_text_for",
+    "detect_windows_theme_mode",
+    "evaluate_rule_progress",
+    "format_unlock_requirement",
+    "generate_stylesheet",
+    "get_default_custom_themes_dir",
+    "get_default_themes_dir",
+    "get_stylesheet",
+    "set_widget_tone",
+    "validate_theme_payload",
+]

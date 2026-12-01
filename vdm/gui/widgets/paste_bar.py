@@ -13,10 +13,12 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
+from vdm.gui.themes.manager import Theme, ThemeManager, blend_hex, set_widget_tone
 from vdm.media.ytdlp_client import detect_media_platform
 
 
@@ -154,39 +156,54 @@ class PasteVideoLinkBar(QFrame):
         super().__init__(parent)
         self.setObjectName("PasteVideoBar")
         self.setAcceptDrops(True)
+        self._theme: Theme = ThemeManager.instance().current_theme
         self._build_ui()
+
+    def set_theme(self, theme: Theme | str) -> None:
+        """Update inline badge styles from a `Theme` or theme ID."""
+        self._theme = theme if isinstance(theme, Theme) else ThemeManager.instance().get_theme(theme)
+        self._update_site_badge(self.url_edit.text())
 
     def _build_ui(self) -> None:
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(10, 8, 10, 8)
-        outer.setSpacing(4)
+        outer.setContentsMargins(16, 12, 16, 12)
+        outer.setSpacing(6)
 
         row = QHBoxLayout()
-        row.setSpacing(8)
+        row.setSpacing(10)
 
         self.title_label = QLabel("Paste video link")
         self.title_label.setObjectName("PasteBarTitle")
-        self.title_label.setStyleSheet("font-weight: 700;")
+        self.title_label.setStyleSheet("font-weight: 700; font-size: 14px;")
+        self.title_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
 
         self.url_edit = PasteVideoLineEdit()
+        self.url_edit.setObjectName("PasteHeroInput")
+        self.url_edit.setMinimumHeight(42)
         self.url_edit.setPlaceholderText(
-            "Paste or drop any video / playlist link (YouTube, Facebook, TikTok, Instagram, Twitter/X, ...)"
+            "Paste or drop any YouTube, Facebook, TikTok, Instagram, Twitter/X, or playlist link..."
         )
         self.url_edit.textChanged.connect(self._update_site_badge)
         self.url_edit.link_activated.connect(self._emit_link)
 
         self.site_badge = QLabel("Auto-detect")
         self.site_badge.setObjectName("SiteBadge")
-        self.site_badge.setMinimumWidth(120)
+        self.site_badge.setMinimumWidth(116)
+        self.site_badge.setMinimumHeight(34)
+        self.site_badge.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.site_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._style_badge_idle()
 
         self.paste_btn = QPushButton("Paste")
+        self.paste_btn.setMinimumHeight(42)
+        self.paste_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.paste_btn.setToolTip("Paste URL from clipboard and fetch video info")
         self.paste_btn.clicked.connect(self._paste_from_clipboard)
 
         self.fetch_btn = QPushButton("Fetch Info")
         self.fetch_btn.setObjectName("PrimaryButton")
+        self.fetch_btn.setMinimumHeight(42)
+        self.fetch_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.fetch_btn.setToolTip("Auto-detect site, fetch media info, and open quality picker")
         self.fetch_btn.clicked.connect(self._on_fetch_clicked)
 
@@ -199,19 +216,23 @@ class PasteVideoLinkBar(QFrame):
 
         self.status_label = QLabel("")
         self.status_label.setObjectName("PasteBarStatus")
-        self.status_label.setStyleSheet("color: #9aa8b8; font-size: 12px;")
+        set_widget_tone(self.status_label, "muted")
+        self.status_label.setStyleSheet("font-size: 12px;")
         self.status_label.setVisible(False)
         outer.addWidget(self.status_label)
 
     def _style_badge_idle(self) -> None:
+        c = self._theme.colors
         self.site_badge.setStyleSheet(
-            "background-color: #1a222d; color: #9aa8b8; border: 1px solid #283342; "
+            f"background-color: {c.surface_alt}; color: {c.text_muted}; border: 1px solid {c.border}; "
             "border-radius: 6px; padding: 4px 8px; font-size: 12px;"
         )
 
     def _style_badge_detected(self) -> None:
+        c = self._theme.colors
+        bg = blend_hex(c.surface, c.accent, 0.16)
         self.site_badge.setStyleSheet(
-            "background-color: #173316; color: #39FF14; border: 1px solid #39FF14; "
+            f"background-color: {bg}; color: {c.accent}; border: 1px solid {c.accent}; "
             "border-radius: 6px; padding: 4px 8px; font-size: 12px; font-weight: 600;"
         )
 
@@ -256,7 +277,8 @@ class PasteVideoLinkBar(QFrame):
         self.paste_btn.setEnabled(not loading)
         if message:
             self.status_label.setText(message)
-            self.status_label.setStyleSheet("color: #39FF14; font-size: 12px; font-weight: 600;")
+            set_widget_tone(self.status_label, "accent")
+            self.status_label.setStyleSheet("font-size: 12px; font-weight: 600;")
             self.status_label.setVisible(True)
         elif not loading:
             self.status_label.setVisible(False)
@@ -270,8 +292,8 @@ class PasteVideoLinkBar(QFrame):
             self.status_label.setVisible(False)
             self.status_label.setText("")
             return
-        color = "#f87171" if is_error else "#4ade80"
-        self.status_label.setStyleSheet(f"color: {color}; font-size: 12px;")
+        set_widget_tone(self.status_label, "error" if is_error else "success")
+        self.status_label.setStyleSheet("font-size: 12px;")
         self.status_label.setText(message)
         self.status_label.setVisible(True)
 

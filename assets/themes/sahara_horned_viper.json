@@ -1,0 +1,25 @@
+{
+  "id": "sahara_horned_viper",
+  "name": "Sahara Horned Viper",
+  "species_note": "Named after Cerastes cerastes — sunlit desert sandstone with burnt terracotta accents.",
+  "mode": "light",
+  "rarity": "free",
+  "locked": false,
+  "unlock": null,
+  "colors": {
+    "bg": "#F4E9D8",
+    "surface": "#E8D5B5",
+    "surface_alt": "#FAF3E6",
+    "border": "#C5AA82",
+    "text": "#231810",
+    "text_muted": "#5A4532",
+    "accent": "#C2571A",
+    "accent_hover": "#A34510",
+    "success": "#1E723A",
+    "warning": "#9A5B06",
+    "error": "#B91C1C",
+    "progress_track": "#D8C09B",
+    "progress_fill": "#C2571A",
+    "selection": "#DFBE92"
+  }
+}

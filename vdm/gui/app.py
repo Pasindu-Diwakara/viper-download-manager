@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QSystemTrayIcon
 from vdm.gui.bridge import EngineBridge
 from vdm.gui.icons import get_app_icon
 from vdm.gui.main_window import MainWindow
-from vdm.gui.themes import get_stylesheet
+from vdm.gui.themes import DEFAULT_THEME_ID, ThemeManager
 from vdm.utils.logging import configure_logging, get_logger
 from vdm.utils.paths import get_app_data_dir
 
@@ -54,14 +54,20 @@ def run_gui(db_path: Path | str | None = None) -> int:
         app.setApplicationName("VDM")
         app.setOrganizationName("VDM")
         app.setWindowIcon(get_app_icon())
-        app.setStyleSheet(get_stylesheet("dark"))
+        theme_manager = ThemeManager.instance()
+        theme_manager.apply_theme(DEFAULT_THEME_ID, app=app)
         app.setQuitOnLastWindowClosed(False)
 
         bridge = EngineBridge(db_path=db_path)
         bridge.start()
 
         settings = bridge.current_settings
-        window = MainWindow(bridge=bridge, initial_settings=settings)
+        effective_theme = theme_manager.resolve_effective_theme_id(
+            settings.theme,
+            settings.follow_windows_theme,
+        )
+        theme_manager.apply_theme(effective_theme, app=app)
+        window = MainWindow(bridge=bridge, initial_settings=settings, theme_manager=theme_manager)
 
         start_in_tray = settings.start_minimized and QSystemTrayIcon.isSystemTrayAvailable()
         if not start_in_tray:

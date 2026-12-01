@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from vdm.gui.settings_store import AppSettings
+from vdm.gui.themes.manager import set_widget_tone
 
 
 class SchedulerDialog(QDialog):
@@ -56,7 +57,8 @@ class SchedulerDialog(QDialog):
             "time window and pauses active transfers outside it."
         )
         note.setWordWrap(True)
-        note.setStyleSheet("color: #9aa8b8; font-size: 12px;")
+        set_widget_tone(note, "muted")
+        note.setStyleSheet("font-size: 12px;")
         form.addRow(note)
         root.addWidget(win_box)
 
@@ -91,6 +93,7 @@ class SchedulerDialog(QDialog):
             global_speed_limit_kbps=self._settings.global_speed_limit_kbps,
             proxy_url=self._settings.proxy_url,
             theme=self._settings.theme,
+            follow_windows_theme=self._settings.follow_windows_theme,
             start_with_windows=self._settings.start_with_windows,
             clipboard_monitor=self._settings.clipboard_monitor,
             notifications_enabled=self._settings.notifications_enabled,

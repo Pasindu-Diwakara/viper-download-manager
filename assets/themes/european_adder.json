@@ -1,0 +1,28 @@
+{
+  "id": "european_adder",
+  "name": "European Adder",
+  "species_note": "Vipera berus is the only venomous snake native to the Arctic Circle, marked by a dorsal zigzag.",
+  "mode": "dark",
+  "rarity": "rare",
+  "locked": true,
+  "unlock": {
+    "type": "completed_downloads",
+    "value": 100
+  },
+  "colors": {
+    "bg": "#0F141A",
+    "surface": "#171E27",
+    "surface_alt": "#202935",
+    "border": "#313E50",
+    "text": "#E8EEF5",
+    "text_muted": "#94A3B8",
+    "accent": "#7DD3FC",
+    "accent_hover": "#BAE6FD",
+    "success": "#4ADE80",
+    "warning": "#FBBF24",
+    "error": "#F87171",
+    "progress_track": "#263140",
+    "progress_fill": "#7DD3FC",
+    "selection": "#1A3548"
+  }
+}

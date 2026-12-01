@@ -1,0 +1,28 @@
+{
+  "id": "rhinoceros_viper",
+  "name": "Rhinoceros Viper",
+  "species_note": "Bitis nasicornis dazzles with iridescent plum, turquoise, and crimson scales plus nasal horns.",
+  "mode": "dark",
+  "rarity": "rare",
+  "locked": true,
+  "unlock": {
+    "type": "active_days",
+    "value": 7
+  },
+  "colors": {
+    "bg": "#120E1D",
+    "surface": "#1B152B",
+    "surface_alt": "#251D3B",
+    "border": "#3B2E5C",
+    "text": "#F2ECFA",
+    "text_muted": "#A99AC4",
+    "accent": "#E056B8",
+    "accent_hover": "#F076CD",
+    "success": "#2DD4BF",
+    "warning": "#FBBF24",
+    "error": "#FB7185",
+    "progress_track": "#2F244A",
+    "progress_fill": "#E056B8",
+    "selection": "#3D1E45"
+  }
+}

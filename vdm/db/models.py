@@ -59,6 +59,8 @@ class DownloadRecord:
     updated_at: float = 0.0
     completed_at: float | None = None
     source_site: str = ""
+    media_quality: str = ""
+    thumbnail_path: str = ""
 
 
 @dataclass(slots=True)
@@ -92,3 +94,15 @@ class SegmentRecord:
         if self.end_byte < 0:
             return None
         return max(0, self.end_byte - self.next_byte + 1)
+
+
+@dataclass(slots=True)
+class DownloadStats:
+    """Cumulative persistent download telemetry used for theme unlock rules."""
+
+    total_bytes: int = 0
+    completed_count: int = 0
+    video_count: int = 0
+    media_completed_count: int = 0
+    resume_count: int = 0
+    active_days: tuple[str, ...] = ()

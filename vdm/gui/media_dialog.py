@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from vdm.gui.bridge import EngineBridge
+from vdm.gui.themes.manager import set_widget_tone
 from vdm.media.ytdlp_client import (
     SUPPORTED_AUDIO_BITRATES,
     SUPPORTED_AUDIO_FORMATS,
@@ -103,7 +104,8 @@ class MediaDownloadDialog(QDialog):
 
         detect_row = QHBoxLayout()
         self.platform_badge = QLabel("Platform: Waiting for URL")
-        self.platform_badge.setStyleSheet("color: #39FF14; font-weight: 600; font-size: 12px;")
+        set_widget_tone(self.platform_badge, "accent")
+        self.platform_badge.setStyleSheet("font-weight: 600; font-size: 12px;")
         self.cookies_combo = QComboBox()
         for browser in SUPPORTED_COOKIE_BROWSERS:
             label = "None (Public)" if browser == "none" else browser.capitalize()
@@ -118,7 +120,8 @@ class MediaDownloadDialog(QDialog):
 
         self.status_label = QLabel("Paste a supported media URL and click Fetch Info.")
         self.status_label.setWordWrap(True)
-        self.status_label.setStyleSheet("color: #9aa8b8; font-size: 12px;")
+        set_widget_tone(self.status_label, "muted")
+        self.status_label.setStyleSheet("font-size: 12px;")
         top_form.addRow("Status:", self.status_label)
         root.addWidget(top_box)
 
@@ -127,11 +130,9 @@ class MediaDownloadDialog(QDialog):
         meta_layout = QHBoxLayout(meta_box)
 
         self.thumb_label = QLabel("No Preview")
+        self.thumb_label.setObjectName("ThumbPreview")
         self.thumb_label.setFixedSize(168, 94)
         self.thumb_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.thumb_label.setStyleSheet(
-            "background-color: #141a22; border: 1px solid #283342; border-radius: 6px; color: #6b7a8c;"
-        )
         meta_layout.addWidget(self.thumb_label)
 
         meta_details = QVBoxLayout()
@@ -139,9 +140,11 @@ class MediaDownloadDialog(QDialog):
         self.title_label.setStyleSheet("font-size: 14px; font-weight: 700;")
         self.title_label.setWordWrap(True)
         self.channel_label = QLabel("Channel: —")
-        self.channel_label.setStyleSheet("color: #b8c4d0; font-size: 12px;")
+        set_widget_tone(self.channel_label, "muted")
+        self.channel_label.setStyleSheet("font-size: 12px;")
         self.duration_label = QLabel("Duration: —")
-        self.duration_label.setStyleSheet("color: #9aa8b8; font-size: 12px;")
+        set_widget_tone(self.duration_label, "muted")
+        self.duration_label.setStyleSheet("font-size: 12px;")
         meta_details.addWidget(self.title_label)
         meta_details.addWidget(self.channel_label)
         meta_details.addWidget(self.duration_label)
@@ -252,10 +255,12 @@ class MediaDownloadDialog(QDialog):
         platform = detect_media_platform(text)
         if platform:
             self.platform_badge.setText(f"Detected: {platform}")
-            self.platform_badge.setStyleSheet("color: #39FF14; font-weight: 600; font-size: 12px;")
+            set_widget_tone(self.platform_badge, "accent")
+            self.platform_badge.setStyleSheet("font-weight: 600; font-size: 12px;")
         else:
             self.platform_badge.setText("Platform: Enter an http:// or https:// link")
-            self.platform_badge.setStyleSheet("color: #9aa8b8; font-size: 12px;")
+            set_widget_tone(self.platform_badge, "muted")
+            self.platform_badge.setStyleSheet("font-size: 12px;")
 
     def _on_audio_format_changed(self) -> None:
         fmt = str(self.audio_format_combo.currentData() or "mp3")
@@ -291,7 +296,8 @@ class MediaDownloadDialog(QDialog):
         self.fetch_btn.setEnabled(False)
         self.download_btn.setEnabled(False)
         self.status_label.setText("Fetching info...")
-        self.status_label.setStyleSheet("color: #39FF14; font-weight: 600; font-size: 12px;")
+        set_widget_tone(self.status_label, "accent")
+        self.status_label.setStyleSheet("font-weight: 600; font-size: 12px;")
         cookies_browser = str(self.cookies_combo.currentData() or "none")
         self._bridge.probe_media_url(self._probe_tag, url, cookies_browser=cookies_browser)
 
@@ -306,7 +312,8 @@ class MediaDownloadDialog(QDialog):
 
         kind = f"Playlist ({len(result.entries)} items)" if result.is_playlist else "Ready"
         self.status_label.setText(f"{kind} • {result.platform}")
-        self.status_label.setStyleSheet("color: #4ade80; font-size: 12px;")
+        set_widget_tone(self.status_label, "success")
+        self.status_label.setStyleSheet("font-size: 12px;")
 
         self.title_label.setText(result.title)
         self.channel_label.setText(f"Channel: {result.uploader or 'Unknown'}")
@@ -371,7 +378,8 @@ class MediaDownloadDialog(QDialog):
             return
         self.fetch_btn.setEnabled(True)
         self.status_label.setText(f"Error: {message}")
-        self.status_label.setStyleSheet("color: #f87171; font-size: 12px;")
+        set_widget_tone(self.status_label, "error")
+        self.status_label.setStyleSheet("font-size: 12px;")
 
     def _toggle_all(self) -> None:
         if self.items_list.count() == 0:
@@ -401,6 +409,21 @@ class MediaDownloadDialog(QDialog):
         format_spec = opt.format_spec if isinstance(opt, MediaFormatOption) else "bv*+ba/b"
         needs_merge = opt.needs_audio_merge if isinstance(opt, MediaFormatOption) else True
 
+        if audio_only:
+            if audio_format in ("wav", "flac"):
+                quality_label = audio_format.upper()
+            else:
+                quality_label = f"{audio_format.upper()} {audio_bitrate}k"
+        else:
+            res = ""
+            if isinstance(opt, MediaFormatOption):
+                if opt.height:
+                    res = "4K" if opt.height >= 2160 else f"{opt.height}p"
+                elif "HLS" in opt.label:
+                    res = "HLS"
+            quality_label = f"{res} {container.upper()}".strip() if res else f"Best {container.upper()}"
+        thumb_bytes = self._probe_result.thumbnail_bytes if self._probe_result is not None else None
+
         sub_lang = str(self.subs_lang_combo.currentData() or "en")
 
         jobs: list[MediaDownloadOptions] = []
@@ -425,6 +448,8 @@ class MediaDownloadDialog(QDialog):
                     embed_metadata=self.embed_meta_check.isChecked(),
                     cookies_browser=cookies_val,
                     needs_audio_merge=needs_merge,
+                    quality_label=quality_label,
+                    thumbnail_bytes=thumb_bytes,
                 )
             )
 

@@ -1,0 +1,28 @@
+{
+  "id": "green_tree_viper",
+  "name": "Green Tree Viper",
+  "species_note": "Trimeresurus albolabris perches effortlessly in bamboo thickets with its prehensile tail.",
+  "mode": "light",
+  "rarity": "rare",
+  "locked": true,
+  "unlock": {
+    "type": "completed_videos",
+    "value": 25
+  },
+  "colors": {
+    "bg": "#ECF6EE",
+    "surface": "#DCECE0",
+    "surface_alt": "#F7FCF8",
+    "border": "#A7C9B0",
+    "text": "#102317",
+    "text_muted": "#3B5E47",
+    "accent": "#15803D",
+    "accent_hover": "#166534",
+    "success": "#16A34A",
+    "warning": "#B45309",
+    "error": "#B91C1C",
+    "progress_track": "#C5DFCC",
+    "progress_fill": "#15803D",
+    "selection": "#C1E4CA"
+  }
+}

@@ -7,6 +7,7 @@ import concurrent.futures
 import threading
 import time
 import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Coroutine, TypeVar
 
@@ -16,7 +17,7 @@ from vdm.core.engine import DownloadEngine, DownloadRequest
 from vdm.core.events import ProgressEvent, StatusChangeEvent
 from vdm.core.post_process import run_post_download_hook
 from vdm.core.probe import RemoteFileInfo, build_request_headers
-from vdm.db.models import DownloadRecord, DownloadStatus, SegmentRecord
+from vdm.db.models import DownloadRecord, DownloadStats, DownloadStatus, SegmentRecord
 from vdm.gui.settings_store import AppSettings, load_app_settings, save_app_settings
 from vdm.media.hls import download_hls_stream, parse_m3u8
 from vdm.media.ytdlp_client import (
@@ -33,6 +34,7 @@ from vdm.server.api import LocalBridgeServer
 from vdm.utils.categories import classify_filename, classify_source_site
 from vdm.utils.credentials import delete_site_login, list_site_logins, save_site_login
 from vdm.utils.filename import filename_from_url, resolve_unique_path, sanitize_filename
+from vdm.utils.paths import get_app_data_dir
 from vdm.utils.updater import check_for_updates
 
 T = TypeVar("T")
@@ -43,6 +45,7 @@ class EngineBridge(QObject):
 
     engine_ready = Signal(object)  # AppSettings
     bridge_ready = Signal(int, str)  # port, token
+    extension_connected = Signal(float)  # unix timestamp of latest authenticated request
     downloads_loaded = Signal(list)  # list[DownloadRecord]
     download_added = Signal(object)  # DownloadRecord
     progress_received = Signal(object)  # ProgressEvent
@@ -59,6 +62,9 @@ class EngineBridge(QObject):
     update_check_failed = Signal(str)
     ytdlp_update_finished = Signal(bool, str, str)  # ok, message, new_version
     ytdlp_startup_check_result = Signal(str, str, bool)  # current, latest, available
+    stats_updated = Signal(object)  # DownloadStats
+    unlocked_themes_loaded = Signal(dict)  # dict[str, bool]
+    themes_unlocked = Signal(list)  # list[str]
     error_occurred = Signal(str)
 
     def __init__(self, db_path: Path | str | None = None, parent: QObject | None = None) -> None:
@@ -74,6 +80,24 @@ class EngineBridge(QObject):
         self._ready_event = threading.Event()
         self._startup_error: BaseException | None = None
         self._media_cancels: dict[str, threading.Event] = {}
+        self._stats: DownloadStats | None = None
+        self._unlocked_themes: dict[str, bool] = {}
+        self._last_extension_connected_at: float | None = None
+
+    @property
+    def last_extension_connected_at(self) -> float | None:
+        """Return Unix timestamp of the most recent authenticated extension connection."""
+        return self._last_extension_connected_at
+
+    @property
+    def current_stats(self) -> DownloadStats | None:
+        """Return the most recently loaded/updated cumulative download stats."""
+        return self._stats
+
+    @property
+    def unlocked_themes(self) -> dict[str, bool]:
+        """Return a snapshot of `{theme_id: notified}` loaded from SQLite."""
+        return dict(self._unlocked_themes)
 
     @property
     def current_settings(self) -> AppSettings:
@@ -142,7 +166,7 @@ class EngineBridge(QObject):
         engine.on_progress(self._on_engine_progress)
         engine.on_status_change(self._on_engine_status)
         self._engine = engine
-        server = LocalBridgeServer(engine)
+        server = LocalBridgeServer(engine, on_extension_activity=self._on_extension_activity)
         self._server = server
 
         async def _boot() -> None:
@@ -158,6 +182,7 @@ class EngineBridge(QObject):
                 self.bridge_ready.emit(bridge_cfg.port, bridge_cfg.token)
                 records = await engine.list_downloads()
                 self.downloads_loaded.emit(records)
+                await self._boot_sync_stats_and_unlocks()
                 if settings.check_ytdlp_on_startup:
                     asyncio.create_task(self._startup_check_ytdlp(settings.proxy_url))
             except BaseException as exc:
@@ -190,6 +215,10 @@ class EngineBridge(QObject):
     def _on_engine_progress(self, event: ProgressEvent) -> None:
         self.progress_received.emit(event)
 
+    def _on_extension_activity(self, timestamp: float, _origin: str) -> None:
+        self._last_extension_connected_at = timestamp
+        self.extension_connected.emit(timestamp)
+
     def _on_engine_status(self, event: StatusChangeEvent) -> None:
         self.status_changed.emit(event)
         if self._engine is not None and self._loop is not None:
@@ -205,7 +234,54 @@ class EngineBridge(QObject):
         if rec is not None:
             self.download_added.emit(rec)
             if event.new_status == DownloadStatus.COMPLETED:
+                await self._sync_stats_and_unlocks()
                 await self._maybe_run_virus_hook(rec)
+
+    async def _boot_sync_stats_and_unlocks(self) -> None:
+        if self._engine is None:
+            return
+        from vdm.gui.themes.manager import ThemeManager
+
+        stats = await self._engine.db.get_download_stats()
+        unlocked_map = await self._engine.db.list_unlocked_themes()
+        mgr = ThemeManager.instance()
+        mgr.set_unlocked_themes(unlocked_map.keys())
+        newly = mgr.set_stats(stats)
+        for tid in newly:
+            await self._engine.db.unlock_theme(tid, notified=True)
+            unlocked_map[tid] = True
+        self._stats = stats
+        self._unlocked_themes = dict(unlocked_map)
+        self.stats_updated.emit(stats)
+        self.unlocked_themes_loaded.emit(unlocked_map)
+
+    async def _sync_stats_and_unlocks(self) -> None:
+        if self._engine is None:
+            return
+        from vdm.gui.themes.manager import ThemeManager
+
+        stats = await self._engine.db.get_download_stats()
+        existing = await self._engine.db.list_unlocked_themes()
+        mgr = ThemeManager.instance()
+        mgr.set_unlocked_themes(existing.keys())
+        newly = mgr.set_stats(stats)
+        truly_new: list[str] = []
+        for tid in newly:
+            if await self._engine.db.unlock_theme(tid, notified=False):
+                truly_new.append(tid)
+                existing[tid] = False
+        self._stats = stats
+        self._unlocked_themes = dict(existing)
+        self.stats_updated.emit(stats)
+        if truly_new:
+            self.themes_unlocked.emit(truly_new)
+
+    def mark_theme_notified(self, theme_id: str) -> None:
+        """Persist that a theme-unlock notification was shown so it won't repeat."""
+        if self._engine is None:
+            return
+        self._unlocked_themes[theme_id] = True
+        self._submit(self._engine.db.mark_theme_notified(theme_id), "Failed to mark theme notified")
 
     async def _maybe_run_virus_hook(self, rec: DownloadRecord) -> None:
         if not self._settings.virus_scan_enabled or not self._settings.virus_scan_command:
@@ -370,6 +446,17 @@ class EngineBridge(QObject):
                 target_name = safe_stem
             final_path = resolve_unique_path(dest, target_name)
 
+            thumb_path_str = ""
+            if options.thumbnail_bytes:
+                try:
+                    thumb_dir = get_app_data_dir(create=True) / "thumbnails"
+                    thumb_dir.mkdir(parents=True, exist_ok=True)
+                    thumb_file = thumb_dir / f"{dl_id}.jpg"
+                    thumb_file.write_bytes(options.thumbnail_bytes)
+                    thumb_path_str = str(thumb_file)
+                except OSError:
+                    thumb_path_str = ""
+
             now = time.time()
             rec = DownloadRecord(
                 id=dl_id,
@@ -384,6 +471,8 @@ class EngineBridge(QObject):
                 created_at=now,
                 updated_at=now,
                 source_site=classify_source_site(options.url),
+                media_quality=options.quality_label,
+                thumbnail_path=thumb_path_str,
             )
             await self._engine.db.upsert_download(rec)
             self.download_added.emit(rec)
@@ -527,10 +616,19 @@ class EngineBridge(QObject):
                 rec.completed_at = time.time()
                 rec.updated_at = rec.completed_at
                 await self._engine.db.upsert_download(rec)
+                day_str = datetime.fromtimestamp(rec.completed_at).strftime("%Y-%m-%d")
+                await self._engine.db.record_download_completed(
+                    rec.id,
+                    bytes_count=actual_size,
+                    is_video=(rec.category == "Video"),
+                    is_media=True,
+                    day_str=day_str,
+                )
                 self.download_added.emit(rec)
                 self.status_changed.emit(
                     StatusChangeEvent(dl_id, DownloadStatus.DOWNLOADING, DownloadStatus.COMPLETED)
                 )
+                await self._sync_stats_and_unlocks()
                 await self._maybe_run_virus_hook(rec)
             except Exception as exc:
                 rec.status = DownloadStatus.FAILED
@@ -588,7 +686,13 @@ class EngineBridge(QObject):
         """Start or resume a download."""
         if self._engine is None:
             return
-        self._submit(self._engine.resume_download(download_id), "Failed to resume download")
+
+        async def _task() -> None:
+            assert self._engine is not None
+            await self._engine.resume_download(download_id)
+            await self._sync_stats_and_unlocks()
+
+        self._submit(_task(), "Failed to resume download")
 
     def pause_download(self, download_id: str) -> None:
         """Pause a running or queued download."""

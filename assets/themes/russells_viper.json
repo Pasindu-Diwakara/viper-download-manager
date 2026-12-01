@@ -1,0 +1,28 @@
+{
+  "id": "russells_viper",
+  "name": "Russell's Viper",
+  "species_note": "Daboia russelii displays bold dark-brown chain spots rimmed in cream and warm amber.",
+  "mode": "dark",
+  "rarity": "rare",
+  "locked": true,
+  "unlock": {
+    "type": "total_bytes",
+    "value": 10737418240
+  },
+  "colors": {
+    "bg": "#121318",
+    "surface": "#1B1D24",
+    "surface_alt": "#242731",
+    "border": "#363B4A",
+    "text": "#F1EFEA",
+    "text_muted": "#A3A6B3",
+    "accent": "#E08E45",
+    "accent_hover": "#F0A560",
+    "success": "#4ADE80",
+    "warning": "#FBBF24",
+    "error": "#F87171",
+    "progress_track": "#2C303D",
+    "progress_fill": "#E08E45",
+    "selection": "#38281B"
+  }
+}

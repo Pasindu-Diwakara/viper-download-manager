@@ -93,6 +93,8 @@ class MediaDownloadOptions:
     cookies_browser: str | None = None
     proxy_url: str | None = None
     needs_audio_merge: bool = True
+    quality_label: str = ""
+    thumbnail_bytes: bytes | None = None
 
 
 def is_ytdlp_available() -> bool:

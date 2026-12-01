@@ -10,19 +10,23 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, QTime, QTimer, QUrl
-from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QGuiApplication, QKeySequence, QShowEvent
+from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QGuiApplication, QKeySequence, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QApplication,
+    QFrame,
+    QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
     QMenu,
     QMessageBox,
+    QPushButton,
     QSizePolicy,
     QSplitter,
-    QStatusBar,
+    QStackedWidget,
     QSystemTrayIcon,
     QTableWidget,
     QTableWidgetItem,
@@ -34,20 +38,23 @@ from PySide6.QtWidgets import (
 
 from vdm import __app_name__, __version__
 from vdm.core.events import ProgressEvent, StatusChangeEvent
-from vdm.db.models import DownloadRecord, DownloadStatus
+from vdm.db.models import DownloadRecord, DownloadStats, DownloadStatus
 from vdm.gui.add_url_dialog import AddUrlDialog
 from vdm.gui.batch_dialog import BatchDownloadDialog
 from vdm.gui.bridge import EngineBridge
 from vdm.gui.details_dialog import DownloadDetailsDialog
-from vdm.gui.icons import get_app_icon, get_toolbar_icon
+from vdm.gui.icons import get_app_icon, get_app_pixmap, get_file_type_icon, get_toolbar_icon
 from vdm.gui.logins_dialog import SiteLoginsDialog
 from vdm.gui.media_dialog import MediaDownloadDialog
 from vdm.gui.scheduler_dialog import SchedulerDialog
 from vdm.gui.settings_dialog import SettingsDialog
 from vdm.gui.settings_store import AppSettings, set_windows_autostart
-from vdm.gui.themes import get_stylesheet
+from vdm.gui.themes import DEFAULT_LIGHT_THEME_ID, DEFAULT_THEME_ID, Theme, ThemeManager
+from vdm.gui.widgets.dashboard_strip import DashboardStrip
+from vdm.gui.widgets.empty_state import EmptyStateWidget
 from vdm.gui.widgets.paste_bar import PasteVideoLinkBar
-from vdm.gui.widgets.segment_bar import TableProgressDelegate
+from vdm.gui.widgets.segment_bar import MediaTitleDelegate, StatusChipDelegate, TableProgressDelegate
+from vdm.gui.widgets.unlock_toast import UnlockToastWidget
 from vdm.media.ytdlp_client import MediaProbeResult, detect_media_platform
 from vdm.utils.categories import (
     CATEGORY_EXTENSIONS,
@@ -70,6 +77,16 @@ def _record_source_site(rec: DownloadRecord) -> str:
     return classify_source_site(rec.url)
 
 
+def _format_record_quality(rec: DownloadRecord) -> str:
+    """Return chosen quality string for the table (e.g. '1080p MP4', 'MP3 320k', or 'Direct')."""
+    if rec.media_quality:
+        return rec.media_quality
+    ext = Path(rec.filename).suffix.lstrip(".").upper()
+    if rec.category in ("Video", "Music") and ext:
+        return ext
+    return "Direct"
+
+
 class _SortableItem(QTableWidgetItem):
     """Table item sorting by a numeric/timestamp sort key stored in UserRole."""
 
@@ -85,22 +102,36 @@ class MainWindow(QMainWindow):
     """Primary desktop window for VDM."""
 
     COL_FILENAME = 0
-    COL_SIZE = 1
-    COL_PROGRESS = 2
-    COL_SPEED = 3
-    COL_ETA = 4
-    COL_STATUS = 5
-    COL_DATE = 6
+    COL_QUALITY = 1
+    COL_SIZE = 2
+    COL_PROGRESS = 3
+    COL_SPEED = 4
+    COL_ETA = 5
+    COL_STATUS = 6
+    COL_DATE = 7
 
-    def __init__(self, bridge: EngineBridge, initial_settings: AppSettings | None = None) -> None:
+    def __init__(
+        self,
+        bridge: EngineBridge,
+        initial_settings: AppSettings | None = None,
+        theme_manager: ThemeManager | None = None,
+    ) -> None:
         super().__init__()
         self._bridge = bridge
         self._settings = (initial_settings or AppSettings()).normalized()
+        self._theme_manager = theme_manager or ThemeManager.instance()
+        self._last_dark_theme_id: str = (
+            self._settings.theme
+            if not self._theme_manager.get_theme(self._settings.theme).is_light
+            else DEFAULT_THEME_ID
+        )
+        self._toolbar_icon_specs: list[tuple[QAction, str, str]] = []
         self._records: dict[str, DownloadRecord] = {}
         self._progress: dict[str, ProgressEvent] = {}
         self._row_by_id: dict[str, int] = {}
         self._filter_kind: str = "status"
         self._filter_value: str = "all"
+        self._search_query: str = ""
         self._last_clipboard_url: str = ""
         self._suppress_clipboard_once = False
         self._force_quit = False
@@ -111,16 +142,23 @@ class MainWindow(QMainWindow):
 
         self.setWindowTitle("VDM")
         self.setWindowIcon(get_app_icon())
-        self.resize(1100, 700)
+        self.setMinimumSize(860, 540)
+        self.resize(1220, 760)
         self._center_on_primary_screen()
 
+        self._build_top_header()
         self._build_toolbar()
         self._build_central()
-        self._build_statusbar()
         self._build_tray()
         self._connect_signals()
 
+        if self._bridge.unlocked_themes:
+            self._theme_manager.set_unlocked_themes(self._bridge.unlocked_themes.keys())
+        if self._bridge.current_stats is not None:
+            self._theme_manager.set_stats(self._bridge.current_stats)
+
         self._apply_theme(self._settings.theme)
+        self._refresh_extension_status()
 
         # Periodic status bar & scheduler timer (1s)
         self._housekeeping_timer = QTimer(self)
@@ -132,57 +170,129 @@ class MainWindow(QMainWindow):
     # UI Construction
     # ------------------------------------------------------------------
 
+    def _build_top_header(self) -> None:
+        self.top_header = QFrame()
+        self.top_header.setObjectName("TopHeader")
+        header_layout = QHBoxLayout(self.top_header)
+        header_layout.setContentsMargins(12, 8, 12, 8)
+        header_layout.setSpacing(10)
+
+        brand_row = QHBoxLayout()
+        brand_row.setSpacing(8)
+        self.logo_label = QLabel()
+        self.logo_label.setPixmap(get_app_pixmap(32))
+        self.logo_label.setFixedSize(32, 32)
+
+        title_col = QVBoxLayout()
+        title_col.setContentsMargins(0, 0, 0, 0)
+        title_col.setSpacing(0)
+        self.app_title_label = QLabel(__app_name__)
+        self.app_title_label.setObjectName("AppTitle")
+        self.app_subtitle_label = QLabel("Viper")
+        self.app_subtitle_label.setObjectName("AppSubtitle")
+        title_col.addWidget(self.app_title_label)
+        title_col.addWidget(self.app_subtitle_label)
+
+        brand_row.addWidget(self.logo_label)
+        brand_row.addLayout(title_col)
+        header_layout.addLayout(brand_row)
+
+        self.search_edit = QLineEdit()
+        self.search_edit.setObjectName("GlobalSearch")
+        self.search_edit.setPlaceholderText("Search downloads by title, URL, or site...")
+        self.search_edit.setClearButtonEnabled(True)
+        self.search_edit.setMinimumHeight(34)
+        self.search_edit.setMinimumWidth(140)
+        self.search_edit.setMaximumWidth(560)
+        self.search_edit.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        c = self._theme_manager.current_theme.colors
+        self._search_icon_action = self.search_edit.addAction(
+            get_toolbar_icon("search", color=c.text_muted, size=16),
+            QLineEdit.ActionPosition.LeadingPosition,
+        )
+        self.search_edit.textChanged.connect(self._on_search_changed)
+        header_layout.addWidget(self.search_edit, 1)
+
+        header_layout.addStretch(1)
+
+        self.extension_pill = QPushButton("Extension not paired")
+        self.extension_pill.setObjectName("ExtensionStatusPill")
+        self.extension_pill.setProperty("connected", "false")
+        self.extension_pill.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.extension_pill.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        self.extension_pill.clicked.connect(self._open_extension_pairing)
+        header_layout.addWidget(self.extension_pill)
+
+        self.theme_toggle_btn = QPushButton("Light Theme")
+        self.theme_toggle_btn.setObjectName("ThemeToggleBtn")
+        self.theme_toggle_btn.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        self.theme_toggle_btn.setToolTip("Switch between Dark and Light themes")
+        self.theme_toggle_btn.clicked.connect(self._toggle_theme)
+        header_layout.addWidget(self.theme_toggle_btn)
+
     def _build_toolbar(self) -> None:
-        self.toolbar = QToolBar("Main Toolbar")
+        self.toolbar = QToolBar("Secondary Toolbar")
+        self.toolbar.setObjectName("SecondaryToolbar")
         self.toolbar.setMovable(False)
-        self.toolbar.setIconSize(QSize(18, 18))
+        self.toolbar.setIconSize(QSize(15, 15))
         self.toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.addToolBar(self.toolbar)
 
         self.add_action = self._add_toolbar_button(
-            "Add URL", "add", "#39FF14", self._open_add_dialog,
-            shortcut=QKeySequence("Ctrl+N"), object_name="PrimaryAction",
+            "Add Direct File URL", "add", "text_muted", self._open_add_dialog,
+            shortcut=QKeySequence("Ctrl+N"),
         )
         self.batch_action = self._add_toolbar_button(
-            "Batch", "batch", "#86efac", self._open_batch_dialog,
+            "Batch", "batch", "text_muted", self._open_batch_dialog,
         )
-        self.media_action = self._add_toolbar_button(
-            "Video Downloader", "video", "#38bdf8", self._open_media_dialog,
+        self.media_action = QAction(
+            get_toolbar_icon("video", color=self._theme_manager.current_theme.colors.accent, size=15),
+            "Video Downloader",
+            self,
         )
+        self.media_action.setShortcut(QKeySequence("Ctrl+M"))
+        self.media_action.triggered.connect(self._open_media_dialog)
+        self._toolbar_icon_specs.append((self.media_action, "video", "accent"))
+        self.addAction(self.media_action)
         self.toolbar.addSeparator()
-        self.resume_action = self._add_toolbar_button("Resume", "resume", "#4ade80", self._resume_selected)
-        self.pause_action = self._add_toolbar_button("Pause", "pause", "#fbbf24", self._pause_selected)
-        self.pause_all_action = self._add_toolbar_button("Pause All", "pause_all", "#f59e0b", self._bridge.pause_all)
+        self.resume_action = self._add_toolbar_button("Resume", "resume", "success", self._resume_selected)
+        self.pause_action = self._add_toolbar_button("Pause", "pause", "warning", self._pause_selected)
+        self.pause_all_action = self._add_toolbar_button("Pause All", "pause_all", "warning", self._bridge.pause_all)
         self.delete_action = self._add_toolbar_button(
-            "Delete", "delete", "#f87171", self._delete_selected,
+            "Delete", "delete", "error", self._delete_selected,
             shortcut=QKeySequence(QKeySequence.StandardKey.Delete),
         )
 
         spacer = QWidget()
+        spacer.setObjectName("ToolbarSpacer")
+        spacer.setStyleSheet("background-color: transparent; border: none;")
         spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.toolbar.addWidget(spacer)
 
-        self.scheduler_action = self._add_toolbar_button("Scheduler", "scheduler", "#9aa8b8", self._open_scheduler)
-        self.settings_action = self._add_toolbar_button("Settings", "settings", "#9aa8b8", self._open_settings)
-        self.about_action = self._add_toolbar_button("About", "info", "#9aa8b8", self._open_about)
+        self.scheduler_action = self._add_toolbar_button("Scheduler", "scheduler", "text_muted", self._open_scheduler)
+        self.settings_action = self._add_toolbar_button("Settings", "settings", "text_muted", self._open_settings)
+        self.about_action = self._add_toolbar_button("About", "info", "text_muted", self._open_about)
 
     def _add_toolbar_button(
         self,
         text: str,
         icon_name: str,
-        icon_color: str,
+        icon_token: str,
         slot: object,
         shortcut: QKeySequence | None = None,
         object_name: str | None = None,
     ) -> QAction:
-        action = QAction(get_toolbar_icon(icon_name, color=icon_color), text, self)
+        color = str(getattr(self._theme_manager.current_theme.colors, icon_token))
+        action = QAction(get_toolbar_icon(icon_name, color=color, size=15), text, self)
         if shortcut is not None:
             action.setShortcut(shortcut)
         action.triggered.connect(slot)  # type: ignore[arg-type]
         self.toolbar.addAction(action)
+        self._toolbar_icon_specs.append((action, icon_name, icon_token))
         btn = self.toolbar.widgetForAction(action)
-        if isinstance(btn, QToolButton) and object_name:
-            btn.setObjectName(object_name)
+        if isinstance(btn, QToolButton):
+            if object_name:
+                btn.setObjectName(object_name)
+            btn.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         return action
 
     def _build_central(self) -> None:
@@ -191,24 +301,33 @@ class MainWindow(QMainWindow):
         central_layout.setContentsMargins(0, 0, 0, 0)
         central_layout.setSpacing(0)
 
+        central_layout.addWidget(self.top_header)
+
         self.paste_bar = PasteVideoLinkBar()
         self.paste_bar.link_submitted.connect(self._on_paste_link_submitted)
         central_layout.addWidget(self.paste_bar)
 
+        central_layout.addWidget(self.toolbar)
+
         splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.setChildrenCollapsible(False)
 
         self.sidebar = QListWidget()
         self.sidebar.setObjectName("Sidebar")
-        self.sidebar.setMinimumWidth(190)
-        self.sidebar.setMaximumWidth(250)
+        self.sidebar.setMinimumWidth(195)
+        self.sidebar.setMaximumWidth(260)
+        self.sidebar.setIconSize(QSize(16, 16))
         self.sidebar.currentItemChanged.connect(self._on_sidebar_changed)
         splitter.addWidget(self.sidebar)
 
-        self.table = QTableWidget(0, 7)
+        self.table = QTableWidget(0, 8)
         self.table.setHorizontalHeaderLabels(
-            ["Filename", "Size", "Progress", "Speed", "ETA", "Status", "Date Added"]
+            ["Title", "Quality", "Size", "Progress", "Speed", "ETA", "Phase", "Date Added"]
         )
         self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(46)
+        self.table.setIconSize(QSize(18, 18))
+        self.table.setShowGrid(False)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -219,41 +338,50 @@ class MainWindow(QMainWindow):
         self.table.doubleClicked.connect(self._open_selected_details)
         self.table.itemSelectionChanged.connect(self._update_toolbar_states)
 
-        self.table.setItemDelegateForColumn(self.COL_PROGRESS, TableProgressDelegate(self.table))
+        self.title_delegate = MediaTitleDelegate(self.table)
+        self.progress_delegate = TableProgressDelegate(self.table)
+        self.status_delegate = StatusChipDelegate(self.table)
+        self.table.setItemDelegateForColumn(self.COL_FILENAME, self.title_delegate)
+        self.table.setItemDelegateForColumn(self.COL_PROGRESS, self.progress_delegate)
+        self.table.setItemDelegateForColumn(self.COL_STATUS, self.status_delegate)
 
         header = self.table.horizontalHeader()
+        header.setMinimumSectionSize(80)
         header.sortIndicatorChanged.connect(self._reindex_rows)
         header.setSectionResizeMode(self.COL_FILENAME, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(self.COL_QUALITY, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(self.COL_SIZE, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(self.COL_PROGRESS, QHeaderView.ResizeMode.Interactive)
-        self.table.setColumnWidth(self.COL_PROGRESS, 175)
+        self.table.setColumnWidth(self.COL_PROGRESS, 170)
         header.setSectionResizeMode(self.COL_SPEED, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(self.COL_ETA, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(self.COL_STATUS, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(self.COL_DATE, QHeaderView.ResizeMode.ResizeToContents)
 
-        splitter.addWidget(self.table)
+        self.empty_state = EmptyStateWidget()
+        self.empty_state.link_submitted.connect(self._on_paste_link_submitted)
+        self.empty_state.add_url_clicked.connect(self._open_add_dialog)
+        self.empty_state.show_all_clicked.connect(self._reset_filters)
+
+        self.content_stack = QStackedWidget()
+        self.content_stack.addWidget(self.table)
+        self.content_stack.addWidget(self.empty_state)
+        self.content_stack.setCurrentWidget(self.empty_state)
+
+        splitter.addWidget(self.content_stack)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
         central_layout.addWidget(splitter, 1)
+
+        self.dashboard = DashboardStrip()
+        central_layout.addWidget(self.dashboard)
+
         self.setCentralWidget(central)
 
+        self.unlock_toast = UnlockToastWidget(central)
+        self.unlock_toast.apply_requested.connect(self._on_unlock_toast_apply)
+
         self._populate_sidebar()
-
-    def _build_statusbar(self) -> None:
-        status = QStatusBar()
-        self.setStatusBar(status)
-        self.total_speed_label = QLabel("Speed: 0 B/s")
-        self.active_count_label = QLabel("Active: 0")
-        self.bridge_status_label = QLabel("Bridge: starting...")
-        self.disk_space_label = QLabel("Free disk: --")
-
-        status.addWidget(self.total_speed_label)
-        status.addWidget(QLabel("  |  "))
-        status.addWidget(self.active_count_label)
-        status.addWidget(QLabel("  |  "))
-        status.addWidget(self.bridge_status_label)
-        status.addPermanentWidget(self.disk_space_label)
 
     def _build_tray(self) -> None:
         self.tray_icon = QSystemTrayIcon(get_app_icon(), self)
@@ -278,6 +406,7 @@ class MainWindow(QMainWindow):
     def _connect_signals(self) -> None:
         self._bridge.engine_ready.connect(self._on_engine_ready)
         self._bridge.bridge_ready.connect(self._on_bridge_ready)
+        self._bridge.extension_connected.connect(self._on_extension_connected)
         self._bridge.downloads_loaded.connect(self._on_downloads_loaded)
         self._bridge.download_added.connect(self._on_download_upserted)
         self._bridge.progress_received.connect(self._on_progress_received)
@@ -289,7 +418,16 @@ class MainWindow(QMainWindow):
         self._bridge.ytdlp_startup_check_result.connect(self._on_ytdlp_startup_check)
         self._bridge.media_probe_finished.connect(self._on_paste_probe_finished)
         self._bridge.media_probe_failed.connect(self._on_paste_probe_failed)
+        self._bridge.stats_updated.connect(self._on_stats_updated)
+        self._bridge.unlocked_themes_loaded.connect(self._on_unlocked_themes_loaded)
+        self._bridge.themes_unlocked.connect(self._on_themes_unlocked)
         self._bridge.error_occurred.connect(self._on_error)
+
+        self._theme_manager.theme_changed.connect(self._on_theme_changed)
+
+        hints = QGuiApplication.styleHints()
+        if hints is not None:
+            hints.colorSchemeChanged.connect(self._on_os_color_scheme_changed)
 
         clipboard = QApplication.clipboard()
         if clipboard is not None:
@@ -298,6 +436,62 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     # Sidebar & Filtering
     # ------------------------------------------------------------------
+
+    _SIDEBAR_STATUS_ITEMS: tuple[tuple[str, str, str, str], ...] = (
+        ("All", "all", "all", "text_muted"),
+        ("Downloading", "downloading", "downloading", "accent"),
+        ("Completed", "completed", "completed", "success"),
+        ("Queued", "queued", "queued", "text_muted"),
+        ("Paused", "paused", "pause", "warning"),
+        ("Failed", "failed", "failed", "error"),
+    )
+
+    _SIDEBAR_SOCIAL_ICONS: dict[str, tuple[str, str]] = {
+        "YouTube": ("youtube", "error"),
+        "Facebook": ("facebook", "accent"),
+        "TikTok": ("tiktok", "accent_hover"),
+        "Instagram": ("instagram", "warning"),
+        "Twitter/X": ("twitter_x", "accent"),
+        "Other Sites": ("globe", "text_muted"),
+    }
+
+    _SIDEBAR_CATEGORY_ICONS: dict[str, tuple[str, str]] = {
+        "Programs": ("programs", "success"),
+        "Compressed": ("compressed", "warning"),
+        "Documents": ("documents", "accent"),
+        "Music": ("music", "accent_hover"),
+        "Video": ("video", "accent"),
+        "Images": ("images", "warning"),
+        "Other": ("other_file", "text_muted"),
+    }
+
+    def _sidebar_icon_for(self, kind: str, key: str, is_selected: bool) -> object:
+        c = self._theme_manager.current_theme.colors
+        accent = c.accent
+        if kind == "status":
+            for _lbl, k, icon_name, token_name in self._SIDEBAR_STATUS_ITEMS:
+                if k == key:
+                    color = accent if is_selected else str(getattr(c, token_name))
+                    return get_toolbar_icon(icon_name, color=color, size=16)
+        elif kind == "source_site":
+            icon_name, token_name = self._SIDEBAR_SOCIAL_ICONS.get(key, ("globe", "text_muted"))
+            color = accent if is_selected else str(getattr(c, token_name))
+            return get_toolbar_icon(icon_name, color=color, size=16)
+        elif kind == "category":
+            icon_name, token_name = self._SIDEBAR_CATEGORY_ICONS.get(key, ("other_file", "text_muted"))
+            color = accent if is_selected else str(getattr(c, token_name))
+            return get_toolbar_icon(icon_name, color=color, size=16)
+        return get_toolbar_icon("other_file", color=accent if is_selected else c.text_muted, size=16)
+
+    def _refresh_sidebar_selection_icons(self) -> None:
+        current_key = (self._filter_kind, self._filter_value)
+        for idx in range(self.sidebar.count()):
+            item = self.sidebar.item(idx)
+            meta = item.data(Qt.ItemDataRole.UserRole)
+            if not meta:
+                continue
+            kind, key = meta
+            item.setIcon(self._sidebar_icon_for(kind, key, (kind, key) == current_key))  # type: ignore[arg-type]
 
     def _populate_sidebar(self) -> None:
         current_key = (self._filter_kind, self._filter_value)
@@ -318,48 +512,52 @@ class MainWindow(QMainWindow):
             ),
         }
 
-        status_items = [
-            ("All", "all"),
-            ("Downloading", "downloading"),
-            ("Completed", "completed"),
-            ("Queued", "queued"),
-            ("Paused", "paused"),
-            ("Failed", "failed"),
-        ]
-        selected_row = 0
-        for label, key in status_items:
-            item = QListWidgetItem(f"{label} ({counts[key]})")
-            item.setData(Qt.ItemDataRole.UserRole, ("status", key))
-            self.sidebar.addItem(item)
-            if current_key == ("status", key):
-                selected_row = self.sidebar.count() - 1
-
         social_header = QListWidgetItem("Social Media")
         social_header.setFlags(Qt.ItemFlag.NoItemFlags)
         self.sidebar.addItem(social_header)
 
+        selected_row: int | None = None
         for site in SOCIAL_MEDIA_SITES:
             site_count = sum(1 for r in records if _record_source_site(r) == site)
-            item = QListWidgetItem(f"  {site} ({site_count})")
+            display_site = "Other" if site == "Other Sites" else site
+            is_sel = current_key == ("source_site", site)
+            item = QListWidgetItem(f"{display_site} ({site_count})")
             item.setData(Qt.ItemDataRole.UserRole, ("source_site", site))
+            item.setIcon(self._sidebar_icon_for("source_site", site, is_sel))  # type: ignore[arg-type]
             self.sidebar.addItem(item)
-            if current_key == ("source_site", site):
+            if is_sel:
                 selected_row = self.sidebar.count() - 1
 
-        header_item = QListWidgetItem("CATEGORIES")
+        lib_header = QListWidgetItem("Library")
+        lib_header.setFlags(Qt.ItemFlag.NoItemFlags)
+        self.sidebar.addItem(lib_header)
+
+        all_row = self.sidebar.count()
+        for label, key, _icon_name, _color in self._SIDEBAR_STATUS_ITEMS:
+            is_sel = current_key == ("status", key)
+            item = QListWidgetItem(f"{label} ({counts[key]})")
+            item.setData(Qt.ItemDataRole.UserRole, ("status", key))
+            item.setIcon(self._sidebar_icon_for("status", key, is_sel))  # type: ignore[arg-type]
+            self.sidebar.addItem(item)
+            if is_sel:
+                selected_row = self.sidebar.count() - 1
+
+        header_item = QListWidgetItem("Categories")
         header_item.setFlags(Qt.ItemFlag.NoItemFlags)
         self.sidebar.addItem(header_item)
 
         categories = [*CATEGORY_EXTENSIONS.keys(), "Other"]
         for cat in categories:
             cat_count = sum(1 for r in records if r.category == cat)
-            item = QListWidgetItem(f"  {cat} ({cat_count})")
+            is_sel = current_key == ("category", cat)
+            item = QListWidgetItem(f"{cat} ({cat_count})")
             item.setData(Qt.ItemDataRole.UserRole, ("category", cat))
+            item.setIcon(self._sidebar_icon_for("category", cat, is_sel))  # type: ignore[arg-type]
             self.sidebar.addItem(item)
-            if current_key == ("category", cat):
+            if is_sel:
                 selected_row = self.sidebar.count() - 1
 
-        self.sidebar.setCurrentRow(selected_row)
+        self.sidebar.setCurrentRow(all_row if selected_row is None else selected_row)
         self.sidebar.blockSignals(False)
 
     def _on_sidebar_changed(self, current: QListWidgetItem | None, _prev: QListWidgetItem | None) -> None:
@@ -369,9 +567,32 @@ class MainWindow(QMainWindow):
         if not meta:
             return
         self._filter_kind, self._filter_value = meta
+        self._refresh_sidebar_selection_icons()
+        self._rebuild_table()
+
+    def _on_search_changed(self, text: str) -> None:
+        self._search_query = text.strip().lower()
+        self._rebuild_table()
+
+    def _reset_filters(self) -> None:
+        self._filter_kind, self._filter_value = "status", "all"
+        self.search_edit.clear()
+        self._populate_sidebar()
         self._rebuild_table()
 
     def _matches_filter(self, rec: DownloadRecord) -> bool:
+        if self._search_query:
+            q = self._search_query
+            haystack = " ".join(
+                (
+                    rec.filename.lower(),
+                    rec.url.lower(),
+                    rec.category.lower(),
+                    _record_source_site(rec).lower(),
+                )
+            )
+            if q not in haystack:
+                return False
         if self._filter_kind == "status":
             if self._filter_value == "all":
                 return True
@@ -408,6 +629,11 @@ class MainWindow(QMainWindow):
                 self.table.selectRow(row)
 
         self.table.setSortingEnabled(was_sorting)
+        if visible:
+            self.content_stack.setCurrentWidget(self.table)
+        else:
+            self.empty_state.set_filtered_mode(bool(self._records))
+            self.content_stack.setCurrentWidget(self.empty_state)
         self._update_toolbar_states()
 
     def _populate_row(
@@ -422,9 +648,17 @@ class MainWindow(QMainWindow):
         speed = prog.speed_bps if (prog and status == DownloadStatus.DOWNLOADING) else 0.0
         eta = prog.eta_seconds if (prog and status == DownloadStatus.DOWNLOADING) else None
 
+        site = _record_source_site(rec)
         name_item = QTableWidgetItem(rec.filename)
+        name_item.setIcon(get_file_type_icon(rec.filename, rec.category))
         name_item.setData(Qt.ItemDataRole.UserRole, rec.id)
-        name_item.setToolTip(rec.url)
+        name_item.setData(MediaTitleDelegate.ROLE_THUMB_PATH, rec.thumbnail_path)
+        name_item.setData(MediaTitleDelegate.ROLE_SOURCE_SITE, site)
+        name_item.setData(MediaTitleDelegate.ROLE_CATEGORY, rec.category)
+        name_item.setToolTip(f"{rec.filename}\n{site} • {rec.url}")
+
+        quality_item = QTableWidgetItem(_format_record_quality(rec))
+        quality_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
 
         size_txt = (
             f"{format_bytes(downloaded)} / {format_bytes(total)}"
@@ -452,10 +686,16 @@ class MainWindow(QMainWindow):
         eta_item = _SortableItem(format_duration(eta) if eta is not None else "--")
         eta_item.setData(Qt.ItemDataRole.UserRole, eta if eta is not None else float("inf"))
 
-        status_label = prog.phase if (prog and prog.phase and status == DownloadStatus.DOWNLOADING) else status.value.capitalize()
-        if status == DownloadStatus.FAILED and rec.error_message:
+        if status == DownloadStatus.COMPLETED:
+            status_label = "Done"
+        elif prog and prog.phase and status == DownloadStatus.DOWNLOADING:
+            status_label = prog.phase
+        elif status == DownloadStatus.FAILED and rec.error_message:
             status_label = "Failed"
+        else:
+            status_label = status.value.capitalize()
         status_item = QTableWidgetItem(status_label)
+        status_item.setData(StatusChipDelegate.ROLE_STATUS, status.value)
         if rec.error_message:
             status_item.setToolTip(rec.error_message)
 
@@ -464,6 +704,7 @@ class MainWindow(QMainWindow):
         date_item.setData(Qt.ItemDataRole.UserRole, rec.created_at)
 
         self.table.setItem(row, self.COL_FILENAME, name_item)
+        self.table.setItem(row, self.COL_QUALITY, quality_item)
         self.table.setItem(row, self.COL_SIZE, size_item)
         self.table.setItem(row, self.COL_PROGRESS, prog_item)
         self.table.setItem(row, self.COL_SPEED, speed_item)
@@ -537,13 +778,16 @@ class MainWindow(QMainWindow):
         eta_item.setText(format_duration(eta) if eta is not None else "--")
         eta_item.setData(Qt.ItemDataRole.UserRole, eta if eta is not None else float("inf"))
 
-        if status == DownloadStatus.FAILED and rec.error_message:
+        if status == DownloadStatus.COMPLETED:
+            status_text = "Done"
+        elif status == DownloadStatus.FAILED and rec.error_message:
             status_text = "Failed"
         elif prog and prog.phase and status == DownloadStatus.DOWNLOADING:
             status_text = prog.phase
         else:
             status_text = status.value.capitalize()
         status_item.setText(status_text)
+        status_item.setData(StatusChipDelegate.ROLE_STATUS, status.value)
         if rec.error_message:
             status_item.setToolTip(rec.error_message)
 
@@ -566,13 +810,49 @@ class MainWindow(QMainWindow):
     # Bridge Signal Handlers
     # ------------------------------------------------------------------
 
+    def _refresh_extension_status(self) -> None:
+        port = self._bridge.bridge_port
+        last_ts = self._bridge.last_extension_connected_at
+        c = self._theme_manager.current_theme.colors
+        is_connected = last_ts is not None
+        self.extension_pill.setProperty("connected", "true" if is_connected else "false")
+        if is_connected:
+            assert last_ts is not None
+            ts_str = datetime.fromtimestamp(last_ts).strftime("%H:%M:%S")
+            self.extension_pill.setText("Extension connected")
+            self.extension_pill.setIcon(get_toolbar_icon("dot", color=c.success, size=10))
+            port_msg = f"127.0.0.1:{port}" if port > 0 else "starting"
+            self.extension_pill.setToolTip(
+                f"Local bridge listening on {port_msg}\n"
+                f"Extension connected (last activity: {ts_str}) — click to view pairing"
+            )
+        else:
+            self.extension_pill.setText("Extension not paired")
+            self.extension_pill.setIcon(get_toolbar_icon("dot", color=c.text_muted, size=10))
+            if port > 0:
+                self.extension_pill.setToolTip(
+                    f"Local bridge listening on 127.0.0.1:{port}\n"
+                    "No browser extension activity yet — click to pair"
+                )
+            else:
+                self.extension_pill.setToolTip("Local bridge starting — click to view pairing")
+        style = self.extension_pill.style()
+        if style is not None:
+            style.unpolish(self.extension_pill)
+            style.polish(self.extension_pill)
+        self.extension_pill.updateGeometry()
+        if self.top_header.layout() is not None:
+            self.top_header.layout().activate()
+
     def _on_engine_ready(self, settings: AppSettings) -> None:
         self._on_settings_applied(settings)
-        if self._bridge.bridge_port > 0:
-            self.bridge_status_label.setText(f"Extension Bridge: 127.0.0.1:{self._bridge.bridge_port}")
+        self._refresh_extension_status()
 
-    def _on_bridge_ready(self, port: int, _token: str) -> None:
-        self.bridge_status_label.setText(f"Extension Bridge: 127.0.0.1:{port}")
+    def _on_bridge_ready(self, _port: int, _token: str) -> None:
+        self._refresh_extension_status()
+
+    def _on_extension_connected(self, _timestamp: float) -> None:
+        self._refresh_extension_status()
 
     def _on_downloads_loaded(self, records: list[DownloadRecord]) -> None:
         self._records = {r.id: r for r in records}
@@ -581,6 +861,7 @@ class MainWindow(QMainWindow):
                 self._progress.pop(dl_id, None)
         self._populate_sidebar()
         self._rebuild_table()
+        self._refresh_dashboard(push_graph=False)
 
     def _on_download_upserted(self, rec: DownloadRecord) -> None:
         self._records[rec.id] = rec
@@ -591,12 +872,23 @@ class MainWindow(QMainWindow):
                 self._rebuild_table()
             else:
                 name_item = self.table.item(row, self.COL_FILENAME)
-                if name_item is not None and name_item.text() != rec.filename:
-                    name_item.setText(rec.filename)
+                if name_item is not None:
+                    site = _record_source_site(rec)
+                    if name_item.text() != rec.filename:
+                        name_item.setText(rec.filename)
+                        name_item.setIcon(get_file_type_icon(rec.filename, rec.category))
+                    name_item.setData(MediaTitleDelegate.ROLE_THUMB_PATH, rec.thumbnail_path)
+                    name_item.setData(MediaTitleDelegate.ROLE_SOURCE_SITE, site)
+                    name_item.setData(MediaTitleDelegate.ROLE_CATEGORY, rec.category)
+                    name_item.setToolTip(f"{rec.filename}\n{site} • {rec.url}")
+                quality_item = self.table.item(row, self.COL_QUALITY)
+                if quality_item is not None:
+                    quality_item.setText(_format_record_quality(rec))
                 self._update_row_in_place(row, rec, self._progress.get(rec.id))
         elif row is not None:
             self._rebuild_table()
         self._update_toolbar_states()
+        self._refresh_dashboard(push_graph=False)
 
     def _on_progress_received(self, event: ProgressEvent) -> None:
         self._progress[event.download_id] = event
@@ -638,14 +930,17 @@ class MainWindow(QMainWindow):
 
         self._populate_sidebar()
         self._update_toolbar_states()
+        self._refresh_dashboard(push_graph=False)
 
     def _on_settings_applied(self, settings: AppSettings) -> None:
         self._settings = settings.normalized()
+        if not self._theme_manager.get_theme(self._settings.theme).is_light:
+            self._last_dark_theme_id = self._settings.theme
         self._apply_theme(self._settings.theme)
         self._update_disk_space_label()
 
     def _on_error(self, message: str) -> None:
-        self.statusBar().showMessage(message, 5000)
+        self.paste_bar.set_status(message, is_error=True)
 
     # ------------------------------------------------------------------
     # Actions & Dialogs
@@ -708,7 +1003,10 @@ class MainWindow(QMainWindow):
         dlg = DownloadDetailsDialog(self._bridge, rec, parent=self)
         dlg.exec()
 
-    def _open_settings(self) -> None:
+    def _open_extension_pairing(self) -> None:
+        self._open_settings(initial_tab=2)
+
+    def _open_settings(self, _checked: bool = False, *, initial_tab: int = 0) -> None:
         dlg = SettingsDialog(
             self._settings,
             bridge_port=self._bridge.bridge_port,
@@ -717,9 +1015,13 @@ class MainWindow(QMainWindow):
             on_open_site_logins=self._open_site_logins,
             on_check_updates=self._bridge.check_for_updates,
             on_update_ytdlp=self._bridge.update_ytdlp_async,
+            theme_manager=self._theme_manager,
+            initial_tab=initial_tab,
+            last_extension_seen=self._bridge.last_extension_connected_at,
             parent=self,
         )
         self._bridge.bridge_ready.connect(dlg.update_bridge_info)
+        self._bridge.extension_connected.connect(dlg.update_extension_status)
         self._bridge.ytdlp_update_finished.connect(dlg.on_ytdlp_update_result)
         try:
             if dlg.exec() == SettingsDialog.DialogCode.Accepted and dlg.saved_settings is not None:
@@ -729,6 +1031,7 @@ class MainWindow(QMainWindow):
         finally:
             for sig, slot in (
                 (self._bridge.bridge_ready, dlg.update_bridge_info),
+                (self._bridge.extension_connected, dlg.update_extension_status),
                 (self._bridge.ytdlp_update_finished, dlg.on_ytdlp_update_result),
             ):
                 try:
@@ -768,7 +1071,6 @@ class MainWindow(QMainWindow):
             return
         self._paste_probe_tag = ""
         self.paste_bar.set_status(f"Fetch failed: {message}", is_error=True)
-        self.statusBar().showMessage(f"Video link fetch failed: {message}", 7000)
 
     def _open_media_dialog(
         self,
@@ -799,9 +1101,8 @@ class MainWindow(QMainWindow):
 
     def _on_ytdlp_startup_check(self, current: str, latest: str, available: bool) -> None:
         if available:
-            self.statusBar().showMessage(
-                f"yt-dlp update available: v{latest} (installed: v{current or 'none'}) — update in Settings > Media",
-                9000,
+            self.paste_bar.set_status(
+                f"yt-dlp update available: v{latest} (installed: v{current or 'none'}) — update in Settings > Media"
             )
 
     def _open_site_logins(self) -> None:
@@ -829,7 +1130,8 @@ class MainWindow(QMainWindow):
 
     def _on_hook_completed(self, _dl_id: str, filename: str, ok: bool, message: str) -> None:
         summary = f"Post-download scan ({filename}): {message}"
-        self.statusBar().showMessage(summary, 7000)
+        if not ok:
+            self.paste_bar.set_status(summary, is_error=True)
         if not ok and self._settings.notifications_enabled and QSystemTrayIcon.isSystemTrayAvailable():
             self.tray_icon.showMessage(
                 "Security Scan Warning",
@@ -957,7 +1259,15 @@ class MainWindow(QMainWindow):
     # Housekeeping, Status Bar, Clipboard & Tray
     # ------------------------------------------------------------------
 
-    def _on_housekeeping_tick(self) -> None:
+    def _get_free_disk_bytes(self) -> int | None:
+        target = Path(self._settings.default_download_dir)
+        try:
+            probe_dir = target if target.exists() else Path.home()
+            return shutil.disk_usage(probe_dir).free
+        except OSError:
+            return None
+
+    def _refresh_dashboard(self, push_graph: bool = True) -> None:
         active = [
             r for r in self._records.values()
             if r.status in (DownloadStatus.DOWNLOADING, DownloadStatus.PROBING)
@@ -967,19 +1277,33 @@ class MainWindow(QMainWindow):
             for r in active
             if r.id in self._progress
         )
-        self.total_speed_label.setText(f"Total Speed: {format_speed(total_speed)}")
-        self.active_count_label.setText(f"Active: {len(active)}")
-        self._update_disk_space_label()
+        today = datetime.now().date()
+        completed_today = sum(
+            1
+            for r in self._records.values()
+            if r.status == DownloadStatus.COMPLETED
+            and datetime.fromtimestamp(r.completed_at or r.updated_at or r.created_at).date() == today
+        )
+        free_bytes = self._get_free_disk_bytes()
+
+        if push_graph:
+            self.dashboard.update_metrics(total_speed, len(active), completed_today, free_bytes)
+        else:
+            self.dashboard.speed_card.value_label.setText(format_speed(total_speed))
+            self.dashboard.active_card.value_label.setText(str(len(active)))
+            self.dashboard.completed_today_card.value_label.setText(str(completed_today))
+            self.dashboard.disk_card.value_label.setText(
+                format_bytes(free_bytes) if free_bytes is not None else "--"
+            )
+
+    def _on_housekeeping_tick(self) -> None:
+        self._refresh_dashboard(push_graph=True)
         self._evaluate_scheduler()
 
     def _update_disk_space_label(self) -> None:
-        target = Path(self._settings.default_download_dir)
-        try:
-            probe_dir = target if target.exists() else Path.home()
-            usage = shutil.disk_usage(probe_dir)
-            self.disk_space_label.setText(f"Free Disk: {format_bytes(usage.free)}")
-        except OSError:
-            self.disk_space_label.setText("Free Disk: --")
+        free_bytes = self._get_free_disk_bytes()
+        txt = format_bytes(free_bytes) if free_bytes is not None else "--"
+        self.dashboard.disk_card.value_label.setText(txt)
 
     def _evaluate_scheduler(self) -> None:
         if not self._settings.scheduler_enabled:
@@ -1036,10 +1360,118 @@ class MainWindow(QMainWindow):
         elif clicked == media_btn:
             self._open_media_dialog(prefill_url=url)
 
+    def _toggle_theme(self) -> None:
+        current = self._theme_manager.current_theme
+        if current.is_light:
+            next_theme = self._last_dark_theme_id or DEFAULT_THEME_ID
+        else:
+            self._last_dark_theme_id = current.id
+            next_theme = DEFAULT_LIGHT_THEME_ID
+        self._settings.follow_windows_theme = False
+        self._settings.theme = next_theme
+        self._apply_theme(next_theme)
+        self._bridge.save_settings(self._settings)
+
     def _apply_theme(self, theme: str) -> None:
-        app = QApplication.instance()
-        if isinstance(app, QApplication):
-            app.setStyleSheet(get_stylesheet(theme))
+        normalized = self._theme_manager.normalize_theme_id(theme)
+        self._settings.theme = normalized
+        effective = self._theme_manager.resolve_effective_theme_id(
+            normalized,
+            self._settings.follow_windows_theme,
+        )
+        self._theme_manager.apply_theme(effective)
+
+    def _on_os_color_scheme_changed(self, _scheme: object) -> None:
+        if self._settings.follow_windows_theme:
+            self._apply_theme(self._settings.theme)
+
+    def _refresh_table_icons(self, theme: Theme) -> None:
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, self.COL_FILENAME)
+            if item is None:
+                continue
+            dl_id = item.data(Qt.ItemDataRole.UserRole)
+            rec = self._records.get(str(dl_id)) if dl_id else None
+            if rec is not None:
+                item.setIcon(get_file_type_icon(rec.filename, rec.category, colors=theme.colors))
+
+    def _on_theme_changed(self, theme: Theme) -> None:
+        c = theme.colors
+        for action, icon_name, token_name in self._toolbar_icon_specs:
+            color = str(getattr(c, token_name))
+            action.setIcon(get_toolbar_icon(icon_name, color=color))
+
+        self.title_delegate.set_theme(theme)
+        self.progress_delegate.set_theme(theme)
+        self.status_delegate.set_theme(theme)
+        self.paste_bar.set_theme(theme)
+        self.empty_state.set_theme(theme)
+        self.dashboard.set_theme(theme)
+        self.unlock_toast.set_theme(theme)
+        self._refresh_sidebar_selection_icons()
+        self._refresh_table_icons(theme)
+        self._refresh_extension_status()
+
+        self._search_icon_action.setIcon(get_toolbar_icon("search", color=c.text_muted, size=16))
+        if theme.is_light:
+            self.theme_toggle_btn.setText("Dark Theme")
+            self.theme_toggle_btn.setIcon(get_toolbar_icon("moon", color=c.text, size=16))
+        else:
+            self.theme_toggle_btn.setText("Light Theme")
+            self.theme_toggle_btn.setIcon(get_toolbar_icon("sun", color=c.warning, size=16))
+
+        self.table.viewport().update()
+
+    def _on_stats_updated(self, stats: DownloadStats) -> None:
+        self._theme_manager.set_stats(stats)
+
+    def _on_unlocked_themes_loaded(self, unlocked_map: dict[str, bool]) -> None:
+        self._theme_manager.set_unlocked_themes(unlocked_map.keys())
+        self._apply_theme(self._settings.theme)
+
+    def _on_themes_unlocked(self, theme_ids: list[str]) -> None:
+        if not theme_ids:
+            return
+        self._theme_manager.set_unlocked_themes(
+            {t.id for t in self._theme_manager.list_themes() if self._theme_manager.is_theme_unlocked(t.id)}
+            | set(theme_ids)
+        )
+        for tid in theme_ids:
+            theme = self._theme_manager.get_theme(tid)
+            self._bridge.mark_theme_notified(tid)
+            if QSystemTrayIcon.isSystemTrayAvailable():
+                self.tray_icon.showMessage(
+                    "Theme Unlocked",
+                    f"New theme unlocked: {theme.name}",
+                    QSystemTrayIcon.MessageIcon.Information,
+                    5000,
+                )
+            self.unlock_toast.show_unlocked(theme)
+            self._position_unlock_toast()
+
+    def _on_unlock_toast_apply(self, theme_id: str) -> None:
+        if not self._theme_manager.is_theme_unlocked(theme_id):
+            return
+        self._settings.follow_windows_theme = False
+        self._settings.theme = theme_id
+        self._apply_theme(theme_id)
+        self._bridge.save_settings(self._settings)
+
+    def _position_unlock_toast(self) -> None:
+        cw = self.centralWidget()
+        if cw is None:
+            return
+        self.unlock_toast.adjustSize()
+        margin = 16
+        bottom_offset = self.dashboard.height() + margin
+        x = max(margin, cw.width() - self.unlock_toast.width() - margin)
+        y = max(margin, cw.height() - self.unlock_toast.height() - bottom_offset)
+        self.unlock_toast.move(x, y)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        if hasattr(self, "unlock_toast") and self.unlock_toast.isVisible():
+            self._position_unlock_toast()
 
     def _on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
         if reason in (
@@ -1117,6 +1549,10 @@ class MainWindow(QMainWindow):
             return
 
         self._housekeeping_timer.stop()
+        try:
+            self._theme_manager.theme_changed.disconnect(self._on_theme_changed)
+        except (RuntimeError, TypeError):
+            pass
         self.tray_icon.hide()
         self._bridge.stop()
         super().closeEvent(event)

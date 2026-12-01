@@ -1,0 +1,28 @@
+{
+  "id": "saw_scaled_viper",
+  "name": "Saw-Scaled Viper",
+  "species_note": "Echis carinatus rubs its serrated scales together like a drum — fiery crimson and molten gold.",
+  "mode": "dark",
+  "rarity": "legendary",
+  "locked": true,
+  "unlock": {
+    "type": "total_bytes",
+    "value": 107374182400
+  },
+  "colors": {
+    "bg": "#140A0D",
+    "surface": "#201015",
+    "surface_alt": "#2C161D",
+    "border": "#49232E",
+    "text": "#FFF0EB",
+    "text_muted": "#C49A9E",
+    "accent": "#FFB020",
+    "accent_hover": "#FFC759",
+    "success": "#4ADE80",
+    "warning": "#FB923C",
+    "error": "#FB5656",
+    "progress_track": "#381B23",
+    "progress_fill": "#FFB020",
+    "selection": "#452814"
+  }
+}

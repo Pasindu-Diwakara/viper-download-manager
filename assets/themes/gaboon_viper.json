@@ -1,0 +1,28 @@
+{
+  "id": "gaboon_viper",
+  "name": "Gaboon Viper",
+  "species_note": "Bitis gabonica wears geometric forest-floor camouflage and holds the longest fangs of any snake.",
+  "mode": "dark",
+  "rarity": "common",
+  "locked": true,
+  "unlock": {
+    "type": "total_bytes",
+    "value": 5368709120
+  },
+  "colors": {
+    "bg": "#130F0D",
+    "surface": "#1E1815",
+    "surface_alt": "#28201C",
+    "border": "#40332C",
+    "text": "#F4ECE6",
+    "text_muted": "#B49F93",
+    "accent": "#D9824C",
+    "accent_hover": "#EC9A66",
+    "success": "#4ADE80",
+    "warning": "#FBBF24",
+    "error": "#F87171",
+    "progress_track": "#332822",
+    "progress_fill": "#D9824C",
+    "selection": "#3D271C"
+  }
+}

@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 from vdm.core.engine import DownloadRequest
 from vdm.core.probe import RemoteFileInfo
 from vdm.gui.bridge import EngineBridge
+from vdm.gui.themes.manager import set_widget_tone
 from vdm.utils.filename import format_bytes
 
 
@@ -87,7 +88,8 @@ class AddUrlDialog(QDialog):
         form.addRow("URL:", url_row)
 
         self.probe_status_label = QLabel("Paste an http:// or https:// URL to detect size & filename.")
-        self.probe_status_label.setStyleSheet("color: #9aa8b8; font-size: 12px;")
+        set_widget_tone(self.probe_status_label, "muted")
+        self.probe_status_label.setStyleSheet("font-size: 12px;")
         form.addRow("", self.probe_status_label)
 
         self.filename_edit = QLineEdit()
@@ -216,7 +218,8 @@ class AddUrlDialog(QDialog):
             return
         self._probe_tag = uuid.uuid4().hex
         self.probe_status_label.setText("Detecting remote file metadata...")
-        self.probe_status_label.setStyleSheet("color: #39FF14; font-size: 12px;")
+        set_widget_tone(self.probe_status_label, "accent")
+        self.probe_status_label.setStyleSheet("font-size: 12px;")
 
         auth_user = self.auth_user_edit.text().strip() if self.auth_check.isChecked() else None
         auth_pass = self.auth_pass_edit.text() if self.auth_check.isChecked() else None
@@ -237,7 +240,8 @@ class AddUrlDialog(QDialog):
         size_txt = format_bytes(info.total_size)
         range_txt = "Segmented (Range OK)" if info.supports_ranges else "Single stream (No Range)"
         self.probe_status_label.setText(f"Detected: {info.filename} • {size_txt} • {range_txt}")
-        self.probe_status_label.setStyleSheet("color: #4ade80; font-size: 12px;")
+        set_widget_tone(self.probe_status_label, "success")
+        self.probe_status_label.setStyleSheet("font-size: 12px;")
         if not self._filename_user_edited and info.filename:
             self.filename_edit.setText(info.filename)
 
@@ -245,7 +249,8 @@ class AddUrlDialog(QDialog):
         if tag != self._probe_tag:
             return
         self.probe_status_label.setText(f"Auto-detect note: {message}")
-        self.probe_status_label.setStyleSheet("color: #fbbf24; font-size: 12px;")
+        set_widget_tone(self.probe_status_label, "warning")
+        self.probe_status_label.setStyleSheet("font-size: 12px;")
 
     def _submit(self, start_now: bool) -> None:
         url = self.url_edit.text().strip()

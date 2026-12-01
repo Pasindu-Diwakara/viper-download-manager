@@ -9,6 +9,7 @@ import random
 import time
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Mapping
 
@@ -404,6 +405,9 @@ class DownloadEngine:
 
     async def resume_download(self, download_id: str) -> None:
         """Resume a paused or failed download (works across app restarts)."""
+        rec = await self.db.get_download(download_id)
+        if rec is not None and rec.status == DownloadStatus.PAUSED:
+            await self.db.record_download_resumed(download_id)
         await self.start_download(download_id)
 
     async def wait_for_download(self, download_id: str) -> DownloadRecord:
@@ -491,6 +495,15 @@ class DownloadEngine:
         if new_status == DownloadStatus.COMPLETED:
             record.completed_at = record.updated_at
         await self.db.upsert_download(record)
+        if new_status == DownloadStatus.COMPLETED and old_status != DownloadStatus.COMPLETED:
+            day_str = datetime.fromtimestamp(record.completed_at or record.updated_at).strftime("%Y-%m-%d")
+            await self.db.record_download_completed(
+                record.id,
+                bytes_count=record.downloaded_bytes,
+                is_video=(record.category == "Video"),
+                is_media=False,
+                day_str=day_str,
+            )
         if old_status != new_status:
             await self.events.emit_status_change(
                 StatusChangeEvent(

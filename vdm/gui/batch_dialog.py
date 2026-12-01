@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from vdm.core.engine import DownloadRequest
+from vdm.gui.themes.manager import set_widget_tone
 
 
 def extract_urls_from_text(raw_text: str) -> list[str]:
@@ -72,7 +73,8 @@ class BatchDownloadDialog(QDialog):
         root.addWidget(self.urls_edit, 1)
 
         self.count_label = QLabel("0 valid URL(s) detected")
-        self.count_label.setStyleSheet("color: #9aa8b8; font-size: 12px;")
+        set_widget_tone(self.count_label, "muted")
+        self.count_label.setStyleSheet("font-size: 12px;")
         root.addWidget(self.count_label)
 
         form = QFormLayout()

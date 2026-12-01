@@ -1,0 +1,25 @@
+{
+  "id": "blue_pit_viper",
+  "name": "Blue Pit Viper",
+  "species_note": "Modeled after the blue Komodo pit viper — abyssal midnight navy with electric cyan venom.",
+  "mode": "dark",
+  "rarity": "free",
+  "locked": false,
+  "unlock": null,
+  "colors": {
+    "bg": "#0A1020",
+    "surface": "#111A30",
+    "surface_alt": "#182442",
+    "border": "#273960",
+    "text": "#E6F1FF",
+    "text_muted": "#8DA5CA",
+    "accent": "#00AEEF",
+    "accent_hover": "#33C4FA",
+    "success": "#22C55E",
+    "warning": "#F59E0B",
+    "error": "#F87171",
+    "progress_track": "#1C2B4D",
+    "progress_fill": "#00AEEF",
+    "selection": "#0F3154"
+  }
+}

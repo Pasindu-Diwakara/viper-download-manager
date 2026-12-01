@@ -1,0 +1,28 @@
+{
+  "id": "temple_viper",
+  "name": "Temple Viper",
+  "species_note": "Tropidolaemus wagleri is revered at Penang's Snake Temple, banded in teal-green and bright gold.",
+  "mode": "dark",
+  "rarity": "rare",
+  "locked": true,
+  "unlock": {
+    "type": "total_bytes",
+    "value": 53687091200
+  },
+  "colors": {
+    "bg": "#0B1618",
+    "surface": "#112225",
+    "surface_alt": "#182F33",
+    "border": "#27494F",
+    "text": "#E7F6F5",
+    "text_muted": "#8AB5B8",
+    "accent": "#2DD4BF",
+    "accent_hover": "#5EEAD4",
+    "success": "#34D399",
+    "warning": "#FBBF24",
+    "error": "#F87171",
+    "progress_track": "#1E393E",
+    "progress_fill": "#2DD4BF",
+    "selection": "#133D3C"
+  }
+}

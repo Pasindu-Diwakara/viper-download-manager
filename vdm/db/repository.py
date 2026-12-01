@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from functools import partial
 from pathlib import Path
 from typing import Any, Callable, TypeVar
 
 from vdm.db.migrations import apply_migrations
-from vdm.db.models import DownloadRecord, DownloadStatus, SegmentRecord, SegmentStatus
+from vdm.db.models import DownloadRecord, DownloadStats, DownloadStatus, SegmentRecord, SegmentStatus
 from vdm.utils.paths import get_default_db_path
 
 T = TypeVar("T")
@@ -71,14 +73,14 @@ class Database:
                 etag, last_modified, mime_type, category, status, error_message,
                 headers_json, auth_user, auth_pass, speed_limit_bps,
                 checksum_algo, checksum_expected, created_at, updated_at, completed_at,
-                source_site
+                source_site, media_quality, thumbnail_path
             ) VALUES (
                 :id, :url, :final_url, :dest_dir, :filename, :part_path, :final_path,
                 :total_size, :downloaded_bytes, :supports_ranges, :num_segments,
                 :etag, :last_modified, :mime_type, :category, :status, :error_message,
                 :headers_json, :auth_user, :auth_pass, :speed_limit_bps,
                 :checksum_algo, :checksum_expected, :created_at, :updated_at, :completed_at,
-                :source_site
+                :source_site, :media_quality, :thumbnail_path
             )
             ON CONFLICT(id) DO UPDATE SET
                 url = excluded.url,
@@ -105,7 +107,9 @@ class Database:
                 checksum_expected = excluded.checksum_expected,
                 updated_at = excluded.updated_at,
                 completed_at = excluded.completed_at,
-                source_site = excluded.source_site;
+                source_site = excluded.source_site,
+                media_quality = excluded.media_quality,
+                thumbnail_path = excluded.thumbnail_path;
             """,
             {
                 "id": record.id,
@@ -135,6 +139,8 @@ class Database:
                 "updated_at": record.updated_at,
                 "completed_at": record.completed_at,
                 "source_site": record.source_site,
+                "media_quality": record.media_quality,
+                "thumbnail_path": record.thumbnail_path,
             },
         )
         conn.commit()
@@ -145,6 +151,7 @@ class Database:
 
     @staticmethod
     def _row_to_download(row: sqlite3.Row) -> DownloadRecord:
+        keys = row.keys()
         return DownloadRecord(
             id=row["id"],
             url=row["url"],
@@ -172,7 +179,9 @@ class Database:
             created_at=row["created_at"],
             updated_at=row["updated_at"],
             completed_at=row["completed_at"],
-            source_site=row["source_site"] if "source_site" in row.keys() else "",
+            source_site=row["source_site"] if "source_site" in keys else "",
+            media_quality=row["media_quality"] if "media_quality" in keys else "",
+            thumbnail_path=row["thumbnail_path"] if "thumbnail_path" in keys else "",
         )
 
     def _get_download_sync(self, download_id: str) -> DownloadRecord | None:
@@ -361,3 +370,183 @@ class Database:
     async def set_setting(self, key: str, value: str) -> None:
         """Persist a configuration setting value."""
         await self._run(self._set_setting_sync, key, value)
+
+    # ------------------------------------------------------------------
+    # Download Stats & Theme Unlocks
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _parse_active_days(raw: str | None) -> list[str]:
+        if not raw:
+            return []
+        try:
+            loaded = json.loads(raw)
+            if isinstance(loaded, list):
+                return sorted({str(d) for d in loaded if d})
+        except json.JSONDecodeError:
+            pass
+        return []
+
+    def _get_download_stats_sync(self) -> DownloadStats:
+        conn = self._require_conn()
+        row = conn.execute("SELECT * FROM download_stats WHERE id = 1;").fetchone()
+        if row is None:
+            return DownloadStats()
+        days = self._parse_active_days(row["active_days_json"])
+        return DownloadStats(
+            total_bytes=int(row["total_bytes"]),
+            completed_count=int(row["completed_count"]),
+            video_count=int(row["video_count"]),
+            media_completed_count=int(row["media_completed_count"]),
+            resume_count=int(row["resume_count"]),
+            active_days=tuple(days),
+        )
+
+    async def get_download_stats(self) -> DownloadStats:
+        """Fetch persistent cumulative download statistics."""
+        return await self._run(self._get_download_stats_sync)
+
+    def _record_download_completed_sync(
+        self,
+        download_id: str,
+        bytes_count: int,
+        is_video: bool,
+        is_media: bool,
+        day_str: str,
+    ) -> tuple[DownloadStats, bool]:
+        conn = self._require_conn()
+        now = time.time()
+        cur = conn.execute(
+            """
+            INSERT OR IGNORE INTO counted_download_events (download_id, event_kind, counted_at)
+            VALUES (?, 'completed', ?);
+            """,
+            (download_id, now),
+        )
+        if cur.rowcount == 0:
+            return self._get_download_stats_sync(), False
+
+        current = self._get_download_stats_sync()
+        days = sorted({*current.active_days, day_str})
+        conn.execute(
+            """
+            UPDATE download_stats SET
+                total_bytes = total_bytes + ?,
+                completed_count = completed_count + 1,
+                video_count = video_count + ?,
+                media_completed_count = media_completed_count + ?,
+                active_days_json = ?,
+                updated_at = ?
+            WHERE id = 1;
+            """,
+            (
+                max(0, int(bytes_count)),
+                1 if is_video else 0,
+                1 if is_media else 0,
+                json.dumps(days),
+                now,
+            ),
+        )
+        conn.commit()
+        return self._get_download_stats_sync(), True
+
+    async def record_download_completed(
+        self,
+        download_id: str,
+        bytes_count: int,
+        is_video: bool = False,
+        is_media: bool = False,
+        day_str: str | None = None,
+    ) -> tuple[DownloadStats, bool]:
+        """Atomically record a completed download once per download_id."""
+        day = day_str or datetime.now().strftime("%Y-%m-%d")
+        return await self._run(
+            self._record_download_completed_sync,
+            download_id,
+            bytes_count,
+            is_video,
+            is_media,
+            day,
+        )
+
+    def _record_download_resumed_sync(
+        self,
+        download_id: str,
+        day_str: str,
+    ) -> tuple[DownloadStats, bool]:
+        conn = self._require_conn()
+        now = time.time()
+        cur = conn.execute(
+            """
+            INSERT OR IGNORE INTO counted_download_events (download_id, event_kind, counted_at)
+            VALUES (?, 'resumed', ?);
+            """,
+            (download_id, now),
+        )
+        if cur.rowcount == 0:
+            return self._get_download_stats_sync(), False
+
+        current = self._get_download_stats_sync()
+        days = sorted({*current.active_days, day_str})
+        conn.execute(
+            """
+            UPDATE download_stats SET
+                resume_count = resume_count + 1,
+                active_days_json = ?,
+                updated_at = ?
+            WHERE id = 1;
+            """,
+            (json.dumps(days), now),
+        )
+        conn.commit()
+        return self._get_download_stats_sync(), True
+
+    async def record_download_resumed(
+        self,
+        download_id: str,
+        day_str: str | None = None,
+    ) -> tuple[DownloadStats, bool]:
+        """Atomically record a resumed download once per download_id."""
+        day = day_str or datetime.now().strftime("%Y-%m-%d")
+        return await self._run(self._record_download_resumed_sync, download_id, day)
+
+    def _list_unlocked_themes_sync(self) -> dict[str, bool]:
+        conn = self._require_conn()
+        rows = conn.execute("SELECT theme_id, notified FROM unlocked_themes;").fetchall()
+        return {str(row["theme_id"]): bool(row["notified"]) for row in rows}
+
+    async def list_unlocked_themes(self) -> dict[str, bool]:
+        """Return `{theme_id: notified}` for all unlocked themes persisted in SQLite."""
+        return await self._run(self._list_unlocked_themes_sync)
+
+    def _unlock_theme_sync(self, theme_id: str, notified: bool) -> bool:
+        conn = self._require_conn()
+        cur = conn.execute(
+            """
+            INSERT OR IGNORE INTO unlocked_themes (theme_id, unlocked_at, notified)
+            VALUES (?, ?, ?);
+            """,
+            (theme_id, time.time(), 1 if notified else 0),
+        )
+        conn.commit()
+        return cur.rowcount > 0
+
+    async def unlock_theme(self, theme_id: str, notified: bool = False) -> bool:
+        """Persist a newly unlocked theme; return True if newly unlocked."""
+        return await self._run(self._unlock_theme_sync, theme_id, notified)
+
+    def _mark_theme_notified_sync(self, theme_id: str) -> None:
+        conn = self._require_conn()
+        conn.execute(
+            """
+            INSERT INTO unlocked_themes (theme_id, unlocked_at, notified)
+            VALUES (?, ?, 1)
+            ON CONFLICT(theme_id) DO UPDATE SET notified = 1;
+            """,
+            (theme_id, time.time()),
+        )
+        conn.commit()
+
+    async def mark_theme_notified(self, theme_id: str) -> None:
+        """Mark an unlocked theme's notification as shown so it will not repeat after restart."""
+        await self._run(self._mark_theme_notified_sync, theme_id)

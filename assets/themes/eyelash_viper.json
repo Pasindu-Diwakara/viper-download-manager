@@ -1,0 +1,28 @@
+{
+  "id": "eyelash_viper",
+  "name": "Eyelash Viper",
+  "species_note": "Bothriechis schlegelii comes in dazzling golden-yellow morphs with horn-like supraocular scales.",
+  "mode": "dark",
+  "rarity": "common",
+  "locked": true,
+  "unlock": {
+    "type": "completed_downloads",
+    "value": 25
+  },
+  "colors": {
+    "bg": "#14110A",
+    "surface": "#1E190F",
+    "surface_alt": "#282214",
+    "border": "#3E3520",
+    "text": "#FAF3DF",
+    "text_muted": "#B8A882",
+    "accent": "#FACC15",
+    "accent_hover": "#FDE047",
+    "success": "#4ADE80",
+    "warning": "#FB923C",
+    "error": "#F87171",
+    "progress_track": "#322A19",
+    "progress_fill": "#FACC15",
+    "selection": "#3B3012"
+  }
+}

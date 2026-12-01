@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import hmac
+import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlparse
 
 from aiohttp import web
@@ -52,14 +53,22 @@ class LocalBridgeServer:
         preferred_port: int | None = None,
         token: str | None = None,
         default_dest_dir: Path | str | None = None,
+        on_extension_activity: Callable[[float, str], None] | None = None,
     ) -> None:
         self.engine = engine
         self._preferred_port = preferred_port
         self._default_dest_dir = Path(default_dest_dir) if default_dest_dir else None
+        self._on_extension_activity = on_extension_activity
         self._config = BridgeConfig(host="127.0.0.1", port=preferred_port or 0, token=token or "")
         self._runner: web.AppRunner | None = None
         self._site: web.TCPSite | None = None
         self._bound_port: int = 0
+        self._last_extension_seen: float | None = None
+
+    @property
+    def last_extension_seen(self) -> float | None:
+        """Return Unix timestamp of the latest authenticated bridge request, or None."""
+        return self._last_extension_seen
 
     @property
     def port(self) -> int:
@@ -161,6 +170,13 @@ class LocalBridgeServer:
             resp = web.json_response({"ok": False, "error": "Invalid or missing auth token"}, status=401)
             self._attach_cors_headers(resp, origin)
             return resp
+
+        self._last_extension_seen = time.time()
+        if self._on_extension_activity is not None:
+            try:
+                self._on_extension_activity(self._last_extension_seen, origin or "local")
+            except Exception:
+                pass
 
         resp = await handler(request)
         self._attach_cors_headers(resp, origin)

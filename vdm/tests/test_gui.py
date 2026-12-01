@@ -11,7 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QCoreApplication, QMimeData, QPointF, Qt, QUrl
 from PySide6.QtGui import QDropEvent
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QPushButton, QStatusBar, QToolButton, QWidget
 
 from vdm.core.events import ProgressEvent, SegmentSnapshot
 from vdm.db.models import DownloadRecord, DownloadStatus, SegmentStatus
@@ -103,7 +103,8 @@ class TestGuiComponents(unittest.TestCase):
                     )
                 )
                 win._on_housekeeping_tick()
-                self.assertIn("Total Speed:", win.total_speed_label.text())
+                self.assertEqual(win.dashboard.active_card.value_label.text(), "1")
+                self.assertNotEqual(win.dashboard.speed_card.value_label.text(), "")
 
                 # Filter by Completed
                 win._filter_kind, win._filter_value = "status", "completed"
@@ -153,11 +154,11 @@ class TestGuiComponents(unittest.TestCase):
                 seg_map.repaint()
 
                 settings_dlg = SettingsDialog(settings, parent=win)
-                settings_dlg.theme_combo.setCurrentText("Light")
+                settings_dlg._on_theme_card_clicked("sahara_horned_viper")
                 settings_dlg._on_save()
                 self.assertIsNotNone(settings_dlg.saved_settings)
                 assert settings_dlg.saved_settings is not None
-                self.assertEqual(settings_dlg.saved_settings.theme, "light")
+                self.assertEqual(settings_dlg.saved_settings.theme, "sahara_horned_viper")
 
                 sched_dlg = SchedulerDialog(settings, parent=win)
                 sched_dlg.enable_check.setChecked(True)
@@ -182,79 +183,177 @@ class TestGuiComponents(unittest.TestCase):
                 settings = AppSettings(default_download_dir=tmp, theme="dark").normalized()
                 win = MainWindow(bridge=bridge, initial_settings=settings)
                 win._force_quit = True
+                win.show()
+                QCoreApplication.processEvents()
 
-                # Toolbar button replaced "Video / HLS" with "Video Downloader"
+                # Requirement 1: Quiet empty state (no large card)
+                self.assertIs(win.content_stack.currentWidget(), win.empty_state)
+                self.assertIsNone(win.empty_state.findChild(QWidget, "EmptyCard"))
+                self.assertEqual(
+                    win.empty_state.message_label.text(),
+                    "Open a video in your browser and click the VDM button, or paste a link above.",
+                )
+
+                # Requirement 2: Hero paste bar + always-visible Fetch Info + secondary toolbar Add Direct File URL & Batch
+                self.assertTrue(win.paste_bar.fetch_btn.isVisible())
+                self.assertEqual(win.paste_bar.fetch_btn.text(), "Fetch Info")
+                self.assertEqual(win.toolbar.objectName(), "SecondaryToolbar")
+                self.assertEqual(win.add_action.text(), "Add Direct File URL")
+                self.assertEqual(win.batch_action.text(), "Batch")
                 self.assertEqual(win.media_action.text(), "Video Downloader")
+                spacer_widget = win.findChild(QWidget, "ToolbarSpacer")
+                self.assertIsNotNone(spacer_widget)
 
-                # Populate records across all Social Media buckets
+                # Requirement 5 & 6: No old bottom QStatusBar, header extension pill, and no clipped buttons
+                self.assertIsNone(win.findChild(QStatusBar))
+                self.assertEqual(win.extension_pill.text(), "Extension not paired")
+                self.assertEqual(win.extension_pill.property("connected"), "false")
+                self.assertIn(f"127.0.0.1:{bridge.bridge_port}", win.extension_pill.toolTip())
+                for btn in (win.extension_pill, win.theme_toggle_btn, win.paste_bar.fetch_btn, win.paste_bar.paste_btn):
+                    self.assertGreaterEqual(btn.width(), btn.sizeHint().width() - 2)
+                win.resize(1220, 760)
+                QCoreApplication.processEvents()
+                for action in (
+                    win.add_action,
+                    win.batch_action,
+                    win.resume_action,
+                    win.pause_action,
+                    win.pause_all_action,
+                    win.delete_action,
+                    win.scheduler_action,
+                    win.settings_action,
+                    win.about_action,
+                ):
+                    w = win.toolbar.widgetForAction(action)
+                    self.assertIsInstance(w, QToolButton)
+                    assert isinstance(w, QToolButton)
+                    self.assertTrue(w.isVisible())
+                    self.assertGreaterEqual(w.width(), w.sizeHint().width() - 2)
+
+                #Simulate authenticated extension request -> turns header pill green ("Extension connected")
+                import time as _time
+                bridge._on_extension_activity(_time.time(), "chrome-extension://vdmtest")
+                QCoreApplication.processEvents()
+                self.assertEqual(win.extension_pill.text(), "Extension connected")
+                self.assertEqual(win.extension_pill.property("connected"), "true")
+
+                # Clicking header pill opens Settings on the Extension & Updates pairing tab
+                with patch("vdm.gui.settings_dialog.SettingsDialog.exec", return_value=0) as mock_exec:
+                    win.extension_pill.click()
+                    mock_exec.assert_called_once()
+
+                # Top header has app title and search box
+                self.assertEqual(win.app_title_label.text(), "VDM")
+                self.assertTrue(win.search_edit.placeholderText().startswith("Search"))
+
+                # Populate records across all Social Media buckets, including media quality & thumbnail
+                thumb_file = Path(tmp) / "thumb.jpg"
+                thumb_file.write_bytes(b"")
+                now_ts = _time.time()
                 records = [
                     DownloadRecord(
                         id="yt1", url="https://www.youtube.com/watch?v=111", dest_dir=tmp,
                         filename="yt.mp4", part_path=str(Path(tmp) / "yt.mp4.part"),
                         final_path=str(Path(tmp) / "yt.mp4"), category="Video",
                         status=DownloadStatus.DOWNLOADING, created_at=6000.0,
+                        media_quality="1080p MP4", thumbnail_path=str(thumb_file),
                     ),
                     DownloadRecord(
                         id="fb1", url="https://fb.watch/abc/", dest_dir=tmp,
                         filename="fb.mp4", part_path=str(Path(tmp) / "fb.mp4.part"),
                         final_path=str(Path(tmp) / "fb.mp4"), category="Video",
-                        status=DownloadStatus.COMPLETED, created_at=5000.0,
+                        status=DownloadStatus.COMPLETED, created_at=5000.0, completed_at=now_ts,
+                        media_quality="720p MP4",
                     ),
                     DownloadRecord(
                         id="tt1", url="https://www.tiktok.com/@u/video/1", dest_dir=tmp,
-                        filename="tt.mp4", part_path=str(Path(tmp) / "tt.mp4.part"),
-                        final_path=str(Path(tmp) / "tt.mp4"), category="Video",
-                        status=DownloadStatus.COMPLETED, created_at=4000.0,
+                        filename="tt.mp3", part_path=str(Path(tmp) / "tt.mp3.part"),
+                        final_path=str(Path(tmp) / "tt.mp3"), category="Music",
+                        status=DownloadStatus.COMPLETED, created_at=4000.0, completed_at=now_ts,
+                        media_quality="MP3 320k",
                     ),
                     DownloadRecord(
                         id="ig1", url="https://www.instagram.com/reel/xyz/", dest_dir=tmp,
                         filename="ig.mp4", part_path=str(Path(tmp) / "ig.mp4.part"),
                         final_path=str(Path(tmp) / "ig.mp4"), category="Video",
-                        status=DownloadStatus.COMPLETED, created_at=3000.0,
+                        status=DownloadStatus.COMPLETED, created_at=3000.0, completed_at=now_ts,
                     ),
                     DownloadRecord(
                         id="tw1", url="https://x.com/user/status/999", dest_dir=tmp,
                         filename="tw.mp4", part_path=str(Path(tmp) / "tw.mp4.part"),
                         final_path=str(Path(tmp) / "tw.mp4"), category="Video",
-                        status=DownloadStatus.COMPLETED, created_at=2000.0,
+                        status=DownloadStatus.PAUSED, created_at=2000.0,
                     ),
                     DownloadRecord(
                         id="ot1", url="https://vimeo.com/55555", dest_dir=tmp,
                         filename="vm.mp4", part_path=str(Path(tmp) / "vm.mp4.part"),
                         final_path=str(Path(tmp) / "vm.mp4"), category="Video",
-                        status=DownloadStatus.COMPLETED, created_at=1000.0,
+                        status=DownloadStatus.FAILED, created_at=1000.0,
                     ),
                 ]
                 win._on_downloads_loaded(records)
+                self.assertIs(win.content_stack.currentWidget(), win.table)
 
-                # Verify "Social Media" section is above "CATEGORIES" with exact counts
+                # Dashboard strip metrics + live speed graph
+                win._on_housekeeping_tick()
+                self.assertEqual(win.dashboard.active_card.value_label.text(), "1")
+                self.assertEqual(win.dashboard.completed_today_card.value_label.text(), "3")
+                self.assertGreater(len(win.dashboard.speed_graph.samples), 1)
+
+                # Requirement 3: Social Media FIRST, above Library and Categories, with site icons and counts
                 sidebar_texts = [win.sidebar.item(i).text() for i in range(win.sidebar.count())]
                 sm_idx = sidebar_texts.index("Social Media")
-                cat_idx = sidebar_texts.index("CATEGORIES")
-                self.assertLess(sm_idx, cat_idx)
+                lib_idx = sidebar_texts.index("Library")
+                cat_idx = sidebar_texts.index("Categories")
+                self.assertLess(sm_idx, lib_idx)
+                self.assertLess(lib_idx, cat_idx)
                 for expected in (
-                    "  YouTube (1)",
-                    "  Facebook (1)",
-                    "  TikTok (1)",
-                    "  Instagram (1)",
-                    "  Twitter/X (1)",
-                    "  Other Sites (1)",
+                    "YouTube (1)",
+                    "Facebook (1)",
+                    "TikTok (1)",
+                    "Instagram (1)",
+                    "Twitter/X (1)",
+                    "Other (1)",
                 ):
-                    self.assertIn(expected, sidebar_texts[sm_idx + 1 : cat_idx])
+                    self.assertIn(expected, sidebar_texts[sm_idx + 1 : lib_idx])
+                    item = win.sidebar.item(sidebar_texts.index(expected))
+                    self.assertFalse(item.icon().isNull())
+
+                # Requirement 4: Title/thumbnail/site-icon delegate, quality column, and Done phase chip
+                self.assertEqual(win.table.itemDelegateForColumn(MainWindow.COL_FILENAME), win.title_delegate)
+                self.assertEqual(win.table.itemDelegateForColumn(MainWindow.COL_STATUS), win.status_delegate)
+                self.assertFalse(win.table.item(0, MainWindow.COL_FILENAME).icon().isNull())
+                self.assertEqual(win.table.item(0, MainWindow.COL_QUALITY).text(), "1080p MP4")
+                fb_row = win._find_row_for_id("fb1")
+                tt_row = win._find_row_for_id("tt1")
+                assert fb_row is not None and tt_row is not None
+                self.assertEqual(win.table.item(fb_row, MainWindow.COL_STATUS).text(), "Done")
+                self.assertEqual(win.table.item(tt_row, MainWindow.COL_QUALITY).text(), "MP3 320k")
 
                 # Clicking a Social Media item filters the table
-                yt_row = sidebar_texts.index("  YouTube (1)")
+                yt_row = sidebar_texts.index("YouTube (1)")
                 win.sidebar.setCurrentRow(yt_row)
                 self.assertEqual(win.table.rowCount(), 1)
                 self.assertEqual(win.table.item(0, MainWindow.COL_FILENAME).text(), "yt.mp4")
 
-                tw_row = sidebar_texts.index("  Twitter/X (1)")
+                tw_row = sidebar_texts.index("Twitter/X (1)")
                 win.sidebar.setCurrentRow(tw_row)
                 self.assertEqual(win.table.rowCount(), 1)
                 self.assertEqual(win.table.item(0, MainWindow.COL_FILENAME).text(), "tw.mp4")
 
+                # Global search filters table and shows friendly empty card on zero matches
+                all_row = sidebar_texts.index("All (6)")
+                win.sidebar.setCurrentRow(all_row)
+                win.search_edit.setText("vimeo")
+                self.assertEqual(win.table.rowCount(), 1)
+                self.assertEqual(win.table.item(0, MainWindow.COL_FILENAME).text(), "vm.mp4")
+                win.search_edit.setText("nonexistent-xyz")
+                self.assertEqual(win.table.rowCount(), 0)
+                self.assertIs(win.content_stack.currentWidget(), win.empty_state)
+                win.search_edit.clear()
+                self.assertIs(win.content_stack.currentWidget(), win.table)
+
                 # Verify phases render in the table Status column: Downloading -> Merging -> Converting
-                win.sidebar.setCurrentRow(0)  # All
                 for phase in ("Downloading", "Merging", "Converting"):
                     win._on_progress_received(
                         ProgressEvent(
@@ -273,6 +372,17 @@ class TestGuiComponents(unittest.TestCase):
                     self.assertIsNotNone(yt_table_row)
                     assert yt_table_row is not None
                     self.assertEqual(win.table.item(yt_table_row, MainWindow.COL_STATUS).text(), phase)
+
+                # Light theme toggle + responsive resize
+                win._toggle_theme()
+                self.assertEqual(win._settings.theme, "sahara_horned_viper")
+                self.assertTrue(win.progress_delegate._is_light)
+                self.assertTrue(win.status_delegate._is_light)
+                self.assertEqual(win.theme_toggle_btn.text(), "Dark Theme")
+                win.resize(820, 560)
+                QCoreApplication.processEvents()
+                win.resize(1320, 820)
+                QCoreApplication.processEvents()
 
                 # Paste / drop link on PasteVideoLinkBar auto-detects site, probes, and opens picker
                 with patch.object(bridge, "probe_media_url") as mock_probe:
@@ -325,7 +435,8 @@ class TestAppSettingsPersistence(unittest.IsolatedAsyncioTestCase):
                     default_segments=16,
                     global_speed_limit_kbps=2048,
                     proxy_url="http://127.0.0.1:8888",
-                    theme="light",
+                    theme="blue_pit_viper",
+                    follow_windows_theme=True,
                     clipboard_monitor=True,
                     notifications_enabled=False,
                     scheduler_enabled=True,
@@ -338,7 +449,8 @@ class TestAppSettingsPersistence(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(loaded.default_segments, 16)
                 self.assertEqual(loaded.global_speed_limit_kbps, 2048)
                 self.assertEqual(loaded.proxy_url, "http://127.0.0.1:8888")
-                self.assertEqual(loaded.theme, "light")
+                self.assertEqual(loaded.theme, "blue_pit_viper")
+                self.assertTrue(loaded.follow_windows_theme)
                 self.assertTrue(loaded.clipboard_monitor)
                 self.assertFalse(loaded.notifications_enabled)
                 self.assertTrue(loaded.scheduler_enabled)

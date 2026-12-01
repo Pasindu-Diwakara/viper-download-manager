@@ -1,0 +1,28 @@
+{
+  "id": "bush_viper",
+  "name": "Bush Viper",
+  "species_note": "Atheris squamigera sports keeled moss-green scales that shimmer like rainforest foliage.",
+  "mode": "dark",
+  "rarity": "common",
+  "locked": true,
+  "unlock": {
+    "type": "first_media_download",
+    "value": 1
+  },
+  "colors": {
+    "bg": "#0B1410",
+    "surface": "#122019",
+    "surface_alt": "#192B22",
+    "border": "#284235",
+    "text": "#E6F4EC",
+    "text_muted": "#8FB39E",
+    "accent": "#5CD675",
+    "accent_hover": "#7AE58F",
+    "success": "#34D399",
+    "warning": "#EAB308",
+    "error": "#F87171",
+    "progress_track": "#1F352A",
+    "progress_fill": "#5CD675",
+    "selection": "#1A3D29"
+  }
+}

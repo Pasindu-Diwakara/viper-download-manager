@@ -1,0 +1,28 @@
+{
+  "id": "sidewinder",
+  "name": "Sidewinder",
+  "species_note": "Crotalus cerastes glides sideways across Mojave dunes, leaving its signature J-shaped tracks.",
+  "mode": "light",
+  "rarity": "common",
+  "locked": true,
+  "unlock": {
+    "type": "resumed_downloads",
+    "value": 10
+  },
+  "colors": {
+    "bg": "#F7EFE2",
+    "surface": "#ECDEC8",
+    "surface_alt": "#FCF8F1",
+    "border": "#C9B596",
+    "text": "#221912",
+    "text_muted": "#5A4939",
+    "accent": "#B45309",
+    "accent_hover": "#92400E",
+    "success": "#15803D",
+    "warning": "#A16207",
+    "error": "#B91C1C",
+    "progress_track": "#DECBB0",
+    "progress_fill": "#B45309",
+    "selection": "#E4C8A2"
+  }
+}

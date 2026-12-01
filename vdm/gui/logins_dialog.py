@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from vdm.gui.bridge import EngineBridge
+from vdm.gui.themes.manager import set_widget_tone
 from vdm.utils.credentials import SiteLoginEntry
 
 
@@ -45,7 +46,8 @@ class SiteLoginsDialog(QDialog):
             "(Windows Credential Manager / macOS Keychain / SecretService), never in plaintext SQLite."
         )
         note.setWordWrap(True)
-        note.setStyleSheet("color: #9aa8b8; font-size: 12px;")
+        set_widget_tone(note, "muted")
+        note.setStyleSheet("font-size: 12px;")
         root.addWidget(note)
 
         self.table = QTableWidget(0, 2)
